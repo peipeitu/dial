@@ -1,9 +1,10 @@
 // Native acceptance always runs on the local host. A successful preflight or
 // cross-build alone cannot be reported as a successful desktop run.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
@@ -141,7 +142,30 @@ export function runStages(stages, checkOnly, log = console.log) {
   return !failed;
 }
 
-function main(args) {
+// WebView helpers can write after the app exits. Retry from the root so each
+// pass enumerates new files instead of repeatedly removing a nonempty directory.
+const retryable = new Set(["ENOTEMPTY", "EISDIR", "EBUSY", "EPERM", "EACCES", "ENOTCONN", "EMFILE", "ENFILE"]);
+
+export async function cleanupTempDir(root, { remove = rmSync, stat = lstatSync, wait = delay } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      // The private Linux session may still have a document portal mounted.
+      // Never recurse into that filesystem while waiting for it to detach.
+      const doc = stat(join(root, "runtime", "doc"), { throwIfNoEntry: false });
+      if (doc && doc.dev !== stat(root).dev) {
+        throw Object.assign(new Error("Document portal still mounted"), { code: "EBUSY" });
+      }
+      remove(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!retryable.has(error.code) || attempt >= 12) throw error;
+      if (attempt === 0) console.warn(`[native] Retrying temporary directory cleanup (${error.code})`);
+      await wait(Math.min(200 * (attempt + 1), 1000));
+    }
+  }
+}
+
+async function main(args) {
   if (args.length && !(args.length === 1 && args[0] === "--check")) {
     throw new Error("Usage: npm run test:native [-- --check]");
   }
@@ -169,8 +193,8 @@ function main(args) {
     ], args.includes("--check"));
     if (!passed) process.exitCode = 1;
   } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await cleanupTempDir(root);
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));

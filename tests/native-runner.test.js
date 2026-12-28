@@ -83,3 +83,63 @@ test("preflight, failed builds and actual desktop success have distinct results"
   assert.equal(logs.at(-2), "[native] FAIL tests (build failure)");
   assert.equal(logs.at(-1), "[native] SKIP desktop");
 });
+
+test("desktop cleanup rescans the fixture after a late WebView write", async t => {
+  const { cleanupTempDir } = await runner;
+  const fs = require("node:fs");
+  const parent = fs.mkdtempSync(join(require("node:os").tmpdir(), "dial-cleanup-"));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const root = join(parent, "dial-e2e-fixture");
+  const profile = join(root, "webview2", "EBWebView", "Default");
+  fs.mkdirSync(profile, { recursive: true });
+  fs.writeFileSync(join(parent, "sibling"), "untouched");
+  let passes = 0;
+  await cleanupTempDir(root, {
+    remove(path, options) {
+      assert.equal(path, root);
+      if (++passes === 1) {
+        // Reproduce a file appearing after the directory was enumerated.
+        fs.writeFileSync(join(profile, "late"), "fixture");
+        fs.rmdirSync(profile);
+      }
+      fs.rmSync(path, options);
+    },
+    wait: async () => {}
+  });
+  assert.equal(passes, 2);
+  assert.equal(fs.existsSync(root), false);
+  assert.equal(fs.readFileSync(join(parent, "sibling"), "utf8"), "untouched");
+  await cleanupTempDir(root);
+});
+
+test("native cleanup waits for the document portal and retries directory races", async () => {
+  const { cleanupTempDir } = await runner;
+  let waits = 0;
+  let passes = 0;
+  await cleanupTempDir("fixture", {
+    stat: path => ({ dev: path === join("fixture", "runtime", "doc") && !waits ? 2 : 1 }),
+    remove() {
+      assert.ok(waits > 0, "must not traverse the mounted portal");
+      const code = ["EISDIR", "EBUSY", "EPERM"][passes++];
+      if (code) throw Object.assign(new Error(code), { code });
+    },
+    wait: async ms => { assert.ok(ms > 0); waits++; }
+  });
+  assert.equal(passes, 4);
+  assert.equal(waits, 4);
+});
+
+test("cleanup preserves persistent and unexpected errors with bounded retries", async () => {
+  const { cleanupTempDir } = await runner;
+  for (const code of ["ENOTEMPTY", "EIO"]) {
+    const failure = Object.assign(new Error("fixture cleanup failed"), { code });
+    let waits = 0;
+    await assert.rejects(cleanupTempDir("fixture", {
+      stat: () => undefined,
+      remove: () => { throw failure; },
+      wait: async () => { assert.ok(++waits < 30); }
+    }), error => error === failure);
+    if (code === "EIO") assert.equal(waits, 0);
+    else assert.ok(waits > 0);
+  }
+});

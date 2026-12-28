@@ -1,9 +1,10 @@
 // Build into a separate target so a normal debug launch never starts the harness.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { cleanupTempDir } from "../../scripts/test-native.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const target = join(repo, "src-tauri", "target", "desktop-acceptance");
@@ -48,6 +49,5 @@ try {
   run(app, ["--restart"], options);
   if (readFileSync(join(root, "passed"), "utf8") !== "ok") throw new Error("Missing desktop completion");
 } finally {
-  // The WebView2 helper can retain handles briefly after the app exits.
-  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await cleanupTempDir(root);
 }
