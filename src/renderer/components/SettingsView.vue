@@ -160,6 +160,81 @@
                   <button id="rebuildCacheButton" class="secondary-button" type="button">重建缓存</button>
                 </div>
               </div>
+              <div class="setting-row">
+                <span id="historyTitle">Codex 历史记录</span>
+                <div class="setting-control">
+                  <span id="historyReadOnly" class="setting-status-text">清单只读</span>
+                  <button id="historyToggle" class="secondary-button" type="button" aria-controls="historyPanel" aria-expanded="false">查看清单</button>
+                </div>
+              </div>
+              <section id="historyPanel" class="history-panel" aria-labelledby="historyTitle" hidden>
+                <p id="historyStatus" role="status"></p>
+                <div id="historyContent" hidden>
+                  <div class="history-actions">
+                    <p id="historyScope"></p>
+                    <button id="historyLocalToggle" type="button" class="secondary-button" aria-controls="historyTable" aria-describedby="historyScope"></button>
+                  </div>
+                  <div class="history-table-wrap">
+                    <table id="historyTable" hidden>
+                      <caption id="historyCaption"></caption>
+                      <thead>
+                        <tr>
+                          <th id="historyFirst" scope="col"></th>
+                          <th id="historySecond" scope="col"></th>
+                          <th id="historyThird" scope="col"></th>
+                        </tr>
+                      </thead>
+                      <tbody id="historyRows"></tbody>
+                    </table>
+                  </div>
+                  <div id="historyPager" hidden>
+                    <button id="historyPrevious" type="button" class="secondary-button"></button>
+                    <span id="historyPage" aria-live="polite"></span>
+                    <button id="historyNext" type="button" class="secondary-button"></button>
+                  </div>
+                </div>
+                <section id="historyAccount" class="history-storage" aria-labelledby="historyAccountTitle" hidden>
+                  <div class="history-actions">
+                    <strong id="historyAccountTitle"></strong>
+                    <select id="historyAccountAction" aria-labelledby="historyAccountTitle">
+                      <option id="historyExport" value="export"></option>
+                      <option id="historyRetention" value="retention"></option>
+                      <option id="historyKeep30" value="keep30"></option>
+                      <option id="historyKeep90" value="keep90"></option>
+                      <option id="historyKeep365" value="keep365"></option>
+                      <option id="historyDelete" value="delete"></option>
+                      <option id="historyDeleteAndPause" value="deleteAndPause"></option>
+                      <option id="historyCleanCopy" value="cleanCopy"></option>
+                      <option id="historyPause" value="pause"></option>
+                      <option id="historyLiveOnly" value="liveOnly"></option>
+                      <option id="historyResume" value="resume"></option>
+                      <option id="historyRestoreLocal" value="restoreLocal" hidden disabled></option>
+                    </select>
+                    <button id="historyAccountPreview" type="button" class="secondary-button" aria-controls="historyImpact"></button>
+                  </div>
+                  <div id="historyImpact" hidden>
+                    <div id="historyImpactDetails" aria-live="polite"></div>
+                    <div class="history-actions">
+                      <button id="historyAccountCancel" class="secondary-button" type="button"></button>
+                      <button id="historyAccountConfirm" type="button" aria-describedby="historyImpactDetails" hidden></button>
+                    </div>
+                  </div>
+                </section>
+                <section id="historyStorage" class="history-storage" aria-labelledby="historyStorageTitle" hidden>
+                  <div class="history-actions">
+                    <strong id="historyStorageTitle"></strong>
+                    <button id="historyReview" type="button" class="secondary-button" aria-controls="historyConfirmation" aria-expanded="false" hidden></button>
+                  </div>
+                  <p id="historyStorageNote"></p>
+                  <div id="historyConfirmation" hidden>
+                    <p id="historyWarning"></p>
+                    <div class="history-actions">
+                      <button id="historyCancel" class="secondary-button" type="button"></button>
+                      <button id="historyConfirm" type="button" aria-describedby="historyWarning"></button>
+                    </div>
+                  </div>
+                </section>
+              </section>
             </div>
           </section>
 

@@ -106,3 +106,41 @@ test("reset countdown handles boundaries, missing dates and English", () => {
   assert.equal(context.quotaLabel(10080), "Weekly");
   assert.equal(context.resetCountdown(at(90000), now), "Updates in 1d 1h");
 });
+
+for (const outcome of ["success", "failure"]) {
+  test(`a late initial tray ${outcome} cannot overwrite a newer status event`, async () => {
+    let emit, resolveInitial, rejectInitial;
+    const initial = new Promise((resolve, reject) => {
+      resolveInitial = resolve;
+      rejectInitial = reject;
+    });
+    const { elements } = loadTrayScript({
+      event: { listen(name, handler) { if (name === "tray-status-updated") emit = handler; } },
+      core: { invoke(name) { if (name === "get_tray_status") return initial; } }
+    });
+    await new Promise(setImmediate);
+    emit({ payload: { providerLabel: "Codex", remainingPercent: null, statusLabel: "Unavailable", windows: [] } });
+    if (outcome === "success") {
+      resolveInitial({
+        providerLabel: "Codex", remainingPercent: 80, statusLabel: "Previous",
+        windows: [{ windowMinutes: 300, remainingPercent: 80 }]
+      });
+    } else {
+      rejectInitial(new Error("offline"));
+    }
+    await new Promise(setImmediate);
+    assert.equal(elements.get("usageMeta").textContent, "Unavailable");
+    assert.equal(elements.get("usageValue").textContent, "--");
+    assert.equal(elements.get("quotaList").children.length, 0);
+  });
+}
+
+test("tray still shows the initial snapshot when event subscription fails", async () => {
+  const { elements } = loadTrayScript({
+    event: { async listen() { throw new Error("unsupported"); } },
+    core: { async invoke() { return { remainingPercent: 12, statusLabel: "Initial" }; } }
+  });
+  await new Promise(setImmediate);
+  assert.equal(elements.get("usageValue").textContent, "12%");
+  assert.equal(elements.get("usageMeta").textContent, "Initial");
+});

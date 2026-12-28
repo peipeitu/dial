@@ -4,7 +4,7 @@
       <h2 id="statusHeading">正在读取额度状态</h2>
       <p class="trust-line">
         <span class="ui-icon icon-shield-check" aria-hidden="true"></span>
-        <span id="quotaSourceBadge" class="source-badge">官方限额</span>
+        <span id="quotaSourceBadge" class="source-badge">-</span>
         <span id="rateLimitUpdated">-</span>
       </p>
       <div class="overview-status sr-only" aria-hidden="true">
@@ -17,7 +17,7 @@
       </div>
     </section>
 
-    <section class="quota-panel" aria-labelledby="rateLimitTitle">
+    <section id="quotaPanel" class="quota-panel" aria-labelledby="rateLimitTitle">
       <h2 id="rateLimitTitle" class="sr-only">额度窗口</h2>
       <div id="rateLimitList" class="limit-list"></div>
     </section>
@@ -39,7 +39,7 @@
                 <span class="ui-icon icon-info-circle" aria-hidden="true"></span>
               </button>
             </div>
-            <span id="chartSourceLabel">官方额度快照</span>
+            <span id="chartSourceLabel">-</span>
             <section id="chartHelpPopover" class="chart-help-popover" role="dialog" aria-labelledby="chartHelpTitle" hidden>
               <strong id="chartHelpTitle">如何阅读图表</strong>
               <p id="chartHelpText">柱高表示数据量，颜色越深表示相对用量越高。</p>
@@ -60,12 +60,33 @@
         <span id="lastUpdated" class="sr-only">-</span>
       </article>
 
-      <article class="panel today-summary" aria-labelledby="todaySummaryTitle">
+      <article id="codexUsageSummary" class="panel today-summary" aria-labelledby="codexUsageTitle" hidden>
+        <h2 id="codexUsageTitle">账号 token 用量</h2>
+        <p id="codexUsageThrough" class="chart-interpretation" aria-live="polite">数据截至 -</p>
+        <div class="summary-item">
+          <span id="codexDayLabel">近 1 天 token 用量</span>
+          <strong id="codexDayTokens">-</strong>
+          <small id="codexDayRange">-</small>
+        </div>
+        <div class="summary-item">
+          <span id="codexWeekLabel">近 7 天 token 用量</span>
+          <strong id="codexWeekTokens">-</strong>
+          <small id="codexWeekRange">-</small>
+        </div>
+        <div class="summary-item">
+          <span id="codexMonthLabel">近 30 天 token 用量</span>
+          <strong id="codexMonthTokens">-</strong>
+          <small id="codexMonthRange">-</small>
+        </div>
+        <p id="codexUsageStatus" class="chart-interpretation" role="status">按接口日期统计，非滚动 24 小时</p>
+      </article>
+
+      <article id="localUsageSummary" class="panel today-summary" aria-labelledby="todaySummaryTitle">
         <h2 id="todaySummaryTitle">今日摘要</h2>
         <div class="summary-item">
-          <span id="todayTokensLabel">今日 token 用量</span>
+          <span id="todayTokensLabel">今日 token 估算</span>
           <strong id="todayTokens">-</strong>
-          <small>本机日志</small>
+          <small id="todayTokensMeta">本地日志估算</small>
         </div>
         <div class="summary-item">
           <span id="threadsTotalLabel">累计会话</span>
@@ -75,7 +96,7 @@
         <div class="summary-item estimate-summary">
           <span id="todayCostLabel">费用估算</span>
           <strong id="todayCost">-</strong>
-          <small>非官方账单</small>
+          <small id="todayCostMeta">费用估算</small>
         </div>
       </article>
     </section>
@@ -85,25 +106,49 @@
         <h2 id="usageInsightsTitle">本期洞察</h2>
         <span id="usageInsightsMeta">基于本地记录</span>
       </div>
-      <div class="insight-list">
-        <div class="insight-row">
-          <span class="insight-icon" aria-hidden="true"><span class="ui-icon icon-chart-line"></span></span>
-          <p class="insight-primary"><span id="insightTrendLabel">近 7 天 token 比前 7 天</span><strong id="insightTrendValue">-</strong></p>
-          <canvas id="insightSparkline" class="insight-sparkline" width="180" height="30" aria-hidden="true"></canvas>
-          <span id="insightTrendNote" class="insight-note">-</span>
+      <div class="insights-grid">
+        <div class="insight-list">
+          <div class="insight-row">
+            <span class="insight-icon" aria-hidden="true"><span class="ui-icon icon-chart-line"></span></span>
+            <p class="insight-primary"><span id="insightTrendLabel">近 7 天 token 比前 7 天</span><strong id="insightTrendValue">-</strong></p>
+            <canvas id="insightSparkline" class="insight-sparkline" width="180" height="30" aria-hidden="true"></canvas>
+            <span id="insightTrendNote" class="insight-note">-</span>
+          </div>
+          <div class="insight-row">
+            <span class="insight-icon" aria-hidden="true"><span class="ui-icon icon-calendar"></span></span>
+            <p class="insight-primary"><span id="insightPeakLabel">用量最高日</span><strong id="insightPeakValue">-</strong></p>
+            <span class="insight-spacer" aria-hidden="true"></span>
+            <span id="insightPeakNote" class="insight-note">-</span>
+          </div>
+          <div class="insight-row">
+            <span class="insight-icon" aria-hidden="true"><span class="ui-icon icon-chart-pie"></span></span>
+            <p class="insight-primary"><span id="insightWorkspaceLabel">最大工作区</span><strong id="insightWorkspaceValue">-</strong></p>
+            <span class="insight-spacer" aria-hidden="true"></span>
+            <span id="insightWorkspaceNote" class="insight-note">-</span>
+          </div>
+          <div class="insight-row">
+            <span class="insight-icon" aria-hidden="true"><span class="ui-icon icon-calendar"></span></span>
+            <p class="insight-primary"><span id="insightActiveDaysLabel">活跃天数</span><strong id="insightActiveDaysValue">-</strong></p>
+            <span class="insight-spacer" aria-hidden="true"></span>
+            <span id="insightActiveDaysNote" class="insight-note">-</span>
+          </div>
+          <div class="insight-row">
+            <span class="insight-icon" aria-hidden="true"><span class="ui-icon icon-chart-line"></span></span>
+            <p class="insight-primary"><span id="insightMedianLabel">活跃日用量中位数</span><strong id="insightMedianValue">-</strong></p>
+            <span class="insight-spacer" aria-hidden="true"></span>
+            <span id="insightMedianNote" class="insight-note">-</span>
+          </div>
         </div>
-        <div class="insight-row">
-          <span class="insight-icon" aria-hidden="true"><span class="ui-icon icon-calendar"></span></span>
-          <p class="insight-primary"><span id="insightPeakLabel">用量最高日</span><strong id="insightPeakValue">-</strong></p>
-          <span class="insight-spacer" aria-hidden="true"></span>
-          <span id="insightPeakNote" class="insight-note">-</span>
-        </div>
-        <div class="insight-row">
-          <span class="insight-icon" aria-hidden="true"><span class="ui-icon icon-chart-pie"></span></span>
-          <p class="insight-primary"><span id="insightWorkspaceLabel">最大工作区</span><strong id="insightWorkspaceValue">-</strong></p>
-          <span class="insight-spacer" aria-hidden="true"></span>
-          <span id="insightWorkspaceNote" class="insight-note">-</span>
-        </div>
+        <article class="workspace-share" aria-labelledby="workspaceShareTitle">
+          <div class="workspace-share-heading">
+            <h3 id="workspaceShareTitle">工作区 token 占比</h3>
+            <span id="workspaceShareScope">累计 token</span>
+          </div>
+          <div class="workspace-share-body">
+            <div id="workspaceSharePie" class="workspace-share-pie"></div>
+            <div id="workspaceShareTooltip" class="workspace-share-tooltip" role="tooltip" hidden></div>
+          </div>
+        </article>
       </div>
     </section>
 

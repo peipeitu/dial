@@ -5,15 +5,20 @@ use block2::RcBlock;
 use chrono::{DateTime, Utc};
 use objc2::{rc::Retained, MainThreadOnly};
 use objc2_app_kit::{
-    NSBox, NSBoxType, NSColor, NSEventTrackingRunLoopMode, NSFont, NSMenuItem, NSTextAlignment,
-    NSTextField, NSTitlePosition, NSView,
+    NSBox, NSBoxType, NSColor, NSEventTrackingRunLoopMode, NSFont,
+    NSMenuDidBeginTrackingNotification, NSMenuItem, NSScrollView, NSTextAlignment, NSTextField,
+    NSTitlePosition, NSView,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
+    MainThreadMarker, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSRunLoop,
+    NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
 
+use tauri::Manager;
+
 use crate::{
-    provider_label, tray_status_payload, RateLimitWindow, TrayDisplayState, TrayLanguage, TRAY_ID,
+    request_tray_refresh, tray_provider_label, tray_status_payload, RateLimitWindow,
+    TrayDisplayState, TrayLanguage, TrayUiState, TRAY_ID,
 };
 
 struct Countdown {
@@ -22,16 +27,15 @@ struct Countdown {
     language: TrayLanguage,
 }
 
-#[derive(Default)]
 struct MenuContent {
-    item: Option<Retained<NSMenuItem>>,
-    pending: Option<TrayDisplayState>,
+    host: Retained<NSScrollView>,
+    displayed: Option<TrayDisplayState>,
     countdowns: Vec<Countdown>,
 }
 
 thread_local! {
     // AppKit objects never leave the main thread.
-    static CONTENT: RefCell<MenuContent> = RefCell::new(MenuContent::default());
+    static CONTENT: RefCell<Option<MenuContent>> = const { RefCell::new(None) };
 }
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
@@ -170,9 +174,14 @@ fn build_view(
             windows.len() as f64 * 58.0
         };
     let view = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, WIDTH, height));
+    let mut heading = tray_provider_label(display).to_owned();
+    if !windows.is_empty() && (display.is_refreshing || display.refresh_failed) {
+        heading.push_str(" · ");
+        heading.push_str(&tray_status_payload(display).status_label);
+    }
     let provider = label(
         mtm,
-        provider_label(&display.active_provider),
+        &heading,
         rect(12.0, height - 22.0, WIDTH - 24.0, 17.0),
         false,
     );
@@ -219,10 +228,15 @@ fn build_view(
         };
         let width = (WIDTH - 24.0 - (count - 1) as f64 * 3.0) / count as f64;
         // A translucent pastel tint lets the native menu material show through.
-        let color = meter_color(window, now)
-            .blendedColorWithFraction_ofColor(0.35, &NSColor::whiteColor())
-            .unwrap_or_else(NSColor::secondaryLabelColor)
-            .colorWithAlphaComponent(0.50);
+        let color = if display.active_provider == "claude" {
+            // The next sample to expire is not a full reset.
+            NSColor::secondaryLabelColor()
+        } else {
+            meter_color(window, now)
+        }
+        .blendedColorWithFraction_ofColor(0.35, &NSColor::whiteColor())
+        .unwrap_or_else(NSColor::secondaryLabelColor)
+        .colorWithAlphaComponent(0.50);
         for segment in 0..count {
             let x = 12.0 + segment as f64 * (width + 3.0);
             view.addSubview(&bar(
@@ -253,17 +267,36 @@ fn build_view(
     (view, countdowns)
 }
 
-fn refresh_content(mtm: MainThreadMarker) {
-    CONTENT.with_borrow_mut(|content| {
-        if let Some(item) = &content.item {
-            // AppKit does not support changing a custom item's size while tracking.
-            let open = item.view().and_then(|view| view.window()).is_some();
-            if !open {
-                if let Some(display) = content.pending.take() {
-                    let (view, countdowns) = build_view(&display, mtm);
-                    item.setView(Some(&view));
-                    content.countdowns = countdowns;
-                }
+fn refresh_content(app: &tauri::AppHandle, mtm: MainThreadMarker) {
+    CONTENT.with_borrow_mut(|slot| {
+        let Some(content) = slot else {
+            return;
+        };
+        let state = app.state::<TrayUiState>();
+        // The tracking run loop can run while Tauri's normal UI events are queued.
+        // Read completed scans here too, without waiting on a busy worker.
+        let changed = state.refresh.try_lock().ok().and_then(|refresh| {
+            let display = &refresh.display;
+            (content.displayed.as_ref() != Some(display)).then(|| display.clone())
+        });
+        if let Some(display) = changed {
+            let (view, countdowns) = build_view(&display, mtm);
+            content.host.setDocumentView(Some(&view));
+            content.countdowns = countdowns;
+            content.displayed = Some(display);
+            let top = (view.frame().size.height - content.host.bounds().size.height).max(0.0);
+            view.scrollPoint(NSPoint::new(0.0, top));
+        }
+        if let Some(view) = content.host.documentView() {
+            let size = view.frame().size;
+            // Keep the menu item frame fixed during tracking. Extra rows are
+            // scrollable until closing the menu allows it to take its natural size.
+            if content.host.window().is_none() && content.host.frame().size != size {
+                content.host.setFrameSize(size);
+            }
+            let overflow = size.height > content.host.bounds().size.height;
+            if content.host.hasVerticalScroller() != overflow {
+                content.host.setHasVerticalScroller(overflow);
             }
         }
         let now = Utc::now().timestamp();
@@ -279,45 +312,57 @@ fn refresh_content(mtm: MainThreadMarker) {
     });
 }
 
-pub(super) fn update(app: &tauri::AppHandle, display: &TrayDisplayState) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else {
-        return;
-    };
-    let display = display.clone();
-    if let Err(error) = tray.with_inner_tray_icon(move |inner| {
+pub(super) fn install(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let tray = app.tray_by_id(TRAY_ID).ok_or("missing tray icon")?;
+    let app = app.clone();
+    tray.with_inner_tray_icon(move |inner| {
         let mtm = MainThreadMarker::new().expect("tray callback must run on the main thread");
-        let Some(menu) = inner.ns_status_item().and_then(|item| item.menu(mtm)) else {
-            return;
-        };
-        CONTENT.with_borrow_mut(|content| {
-            if content.item.is_none() {
-                let item = NSMenuItem::new(mtm);
-                item.setTitle(&NSString::from_str("Usage"));
-                menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 0);
-                menu.insertItem_atIndex(&item, 0);
-                content.item = Some(item);
-            }
-            content.pending = Some(display);
-        });
-        refresh_content(mtm);
-    }) {
-        eprintln!("failed to update native tray menu: {error}");
-    }
-}
+        let menu = inner
+            .ns_status_item()
+            .and_then(|item| item.menu(mtm))
+            .ok_or("missing native tray menu")?;
+        let item = NSMenuItem::new(mtm);
+        item.setTitle(&NSString::from_str("Usage"));
+        let host =
+            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(0.0, 0.0, 240.0, 84.0));
+        host.setDrawsBackground(false);
+        item.setView(Some(&host));
+        menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 0);
+        menu.insertItem_atIndex(&item, 0);
+        CONTENT.set(Some(MenuContent {
+            host,
+            displayed: None,
+            countdowns: Vec::new(),
+        }));
+        refresh_content(&app, mtm);
 
-pub(super) fn start_countdown_timer() {
-    let callback = RcBlock::new(|_: NonNull<NSTimer>| {
-        if let Some(mtm) = MainThreadMarker::new() {
-            refresh_content(mtm);
+        let on_open_app = app.clone();
+        let on_open = RcBlock::new(move |_: NonNull<NSNotification>| {
+            request_tray_refresh(&on_open_app);
+        });
+        let tick = RcBlock::new(move |_: NonNull<NSTimer>| {
+            if let Some(mtm) = MainThreadMarker::new() {
+                refresh_content(&app, mtm);
+            }
+        });
+        // The notification center retains this app-lifetime observer. Both blocks
+        // capture only thread-safe app handles; the timer is on the main run loop.
+        unsafe {
+            let _observer = NSNotificationCenter::defaultCenter()
+                .addObserverForName_object_queue_usingBlock(
+                    Some(NSMenuDidBeginTrackingNotification),
+                    Some(&menu),
+                    None,
+                    &on_open,
+                );
+            let timer = NSTimer::timerWithTimeInterval_repeats_block(1.0, true, &tick);
+            let run_loop = NSRunLoop::mainRunLoop();
+            run_loop.addTimer_forMode(&timer, NSRunLoopCommonModes);
+            run_loop.addTimer_forMode(&timer, NSEventTrackingRunLoopMode);
         }
-    });
-    // The callback captures no AppKit objects; both modes run on the main thread.
-    unsafe {
-        let timer = NSTimer::timerWithTimeInterval_repeats_block(1.0, true, &callback);
-        let run_loop = NSRunLoop::mainRunLoop();
-        run_loop.addTimer_forMode(&timer, NSRunLoopCommonModes);
-        run_loop.addTimer_forMode(&timer, NSEventTrackingRunLoopMode);
-    }
+        Ok::<_, &'static str>(())
+    })??;
+    Ok(())
 }
 
 #[cfg(test)]

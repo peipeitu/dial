@@ -147,18 +147,24 @@ async function boot() {
     return;
   }
 
+  let receivedUpdate = false;
   if (tauriEvent?.listen) {
     try {
-      await tauriEvent.listen("tray-status-updated", (event) => renderStatus(event.payload));
+      await tauriEvent.listen("tray-status-updated", (event) => {
+        receivedUpdate = true;
+        renderStatus(event.payload);
+      });
     } catch {
       // The initial command below can still provide a usable status snapshot.
     }
   }
 
   try {
-    renderStatus(await tauriCore.invoke("get_tray_status"));
+    // A live update can clear a prior login's quota while this snapshot is in flight.
+    const initial = await tauriCore.invoke("get_tray_status");
+    if (!receivedUpdate) renderStatus(initial);
   } catch {
-    elements.usageMeta.textContent = "Unable to read usage";
+    if (!receivedUpdate) elements.usageMeta.textContent = "Unable to read usage";
   }
 }
 
