@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Show Codex account activity for 1, 7 and 30 service days, with date coverage and offline snapshots for the same login. Keep local sessions, estimates and quota windows separate.
+- Add a Codex history inventory, account export, cleanup previews and folder query controls. Review migration, rollback and recovery options before changing stored data. Retention previews never delete data automatically.
+- Hide local Codex details when logins conflict. Stop refreshing if a checkpoint or migration record shows that the original history file is missing.
+- Reduce duplicate counts across overlapping local logs. Keep undated Claude usage out of time windows and preserve known Codex session dates when source timestamps are unavailable.
+- Reuse unchanged scan cache entries, coordinate concurrent refreshes and clear unavailable quota tabs when a scan fails or the account changes.
+
 ## 0.2.0 - 2026-08-08
 
 - Restore the Windows and Linux automatic-update dialog by serializing updater timestamps as RFC 3339, tolerating legacy Tauri date strings, and publishing manifests that remain compatible with already-installed clients.

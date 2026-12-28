@@ -4,20 +4,24 @@
 [![Issues](https://img.shields.io/github/issues/peipeitu/dial)](https://github.com/peipeitu/dial/issues)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Dial is a small cross-platform Tauri desktop dashboard for local AI coding usage statistics. It reads local data in read-only mode and shows recent usage, token estimates, model distribution, workspace distribution, and recent sessions.
+Dial is a small cross-platform Tauri desktop dashboard for AI coding usage statistics. It reads Codex account token activity through the official app-server and reads local data for session details and other providers.
 
 ## Supported AI Sources
 
 - Codex
   - Reads local Codex data from `CODEX_HOME` when set.
   - Defaults to `~/.codex`.
-  - Shows local account name and Codex plan information when available.
-  - Estimates cost from local Codex session token events using a CodexBar-compatible `$1 / 1M local tokens` estimate.
+  - Shows the local sign-in name when available. Any plan inferred from session logs is labeled as local.
+  - Reads account token totals and daily history using the official `account/usage/read` method through an installed Codex CLI. Sign in to that Codex home with ChatGPT; API-key-only login cannot provide this activity.
+  - Shows the last 1, 7, and 30 calendar days ending at the latest service-reported date, plus a visible “Data through” date. These are service date buckets, not rolling-hour windows; the service may lag behind today.
+  - By default, caches the last successful account snapshot separately from local estimates when Dial can identify the Codex home, account and user. A failed query shows a matching snapshot marked as cached, or an unavailable state. A newer successful response replaces the snapshot, including downward corrections. A delayed scan keeps a more recently fetched snapshot for the same identity. Missing dates are unknown and partial totals show returned-day coverage.
+  - Token totals and token charts do not depend on local session files. Model/workspace details and recent sessions still describe local records and may be incomplete after deletion. The service does not document a guarantee that deleted sessions remain in account history forever.
+  - Does not estimate dollar costs from account token activity.
 - Claude Code
   - Reads local Claude Code session logs from `CLAUDE_CONFIG_DIR` or `CLAUDE_HOME` when set.
   - Defaults to `~/.claude`.
   - Aggregates assistant message usage from Claude Code JSONL logs.
-  - Reads local Claude account identity and rate-limit tier metadata when available.
+  - Matches Claude plan labels to the latest unambiguous telemetry email when available. This label cannot establish who owns earlier sessions.
 - GitHub Copilot
   - Reads local VS Code Copilot extension storage from `GITHUB_COPILOT_HOME` or `COPILOT_HOME` when set.
   - Defaults to VS Code/Copilot global storage, such as `~/Library/Application Support/Code/User/globalStorage/github.copilot-chat` on macOS.
@@ -35,10 +39,94 @@ Dial is a small cross-platform Tauri desktop dashboard for local AI coding usage
 
 ## Accuracy Notes
 
-- Dial only reads local files. It does not call provider billing APIs or upload usage data.
-- Codex cost uses a local `$1 / 1M tokens` estimate and is not an official invoice.
+- Dial makes read-only Codex account usage requests through the locally installed official CLI using its existing login. It does not upload local session logs. Other providers use local files.
+- Codex account token activity is not a billing statement or a quota percentage. If it is unavailable, Dial shows a matching cached snapshot when the folder policy permits, or marks the result unavailable. Local estimates never substitute for account totals.
 - Claude Code, GitHub Copilot, Cursor, and ChatGPT token/activity numbers are local estimates. The app shows token usage for these providers instead of dollar costs unless a reliable price model is available.
-- Remaining-usage cards for Claude Code and ChatGPT are inferred from local activity windows and may differ from official provider limits.
+- Claude Code quota cards and tray values are rolling local estimates. The countdown indicates when the oldest observation leaves the window. ChatGPT shows activity counts. Copilot and Cursor have no quota panel.
+- Local token charts use calendar days. A conversation summary contributes to a specific day only when no positive token event exists and both timestamps fall on that day. Unassignable usage can still count toward local lifetime totals. Future samples are excluded. Account charts use service dates and skip missing days in averages and comparisons.
+- Codex quota windows come from local session snapshots. Refreshing the tray alone does not run an account token query. A refresh drops expired windows. Without a valid reset time, each observation expires after one window duration.
+
+### Overlapping local records
+
+Dial caches files independently and checks for overlap within each provider before calculating totals and activity. Claude Code uses explicit session and message identifiers, keeping separate workspaces, subagents, models and requests distinct. Copilot, Cursor and ChatGPT require matching conversation and message identifiers with consistent timing, role and usage. Ambiguous copies can still count more than once. Cursor composer summaries can overlap message details. Codex preserves each thread’s attribution when multiple threads share one local log.
+
+## Local data
+
+Dial keeps the existing `ai-usage` configuration directory. It stores settings, retained Codex history and per-provider scan caches there. Local aggregates are scoped to a data directory and may span multiple logins. Account token snapshots use a separate identity key. These files can contain names, identifiers, paths and session metadata. Treat them as private.
+
+Dial uses a sibling `usage-history.json.lock` file to coordinate history updates across instances. The file remains after the lock is released. Dial skips the write and warns if it cannot read the history or obtain the lock for an update. It can still display a successful account query. On Unix, newly written settings, history and cache files are accessible only to their owner. Parser upgrades can cause a one-time rescan of local files.
+
+### Account changes and retained history
+
+- Use a separate data directory for each login. Dial checks shared settings and changes to previously scanned, enabled Codex data on focus and about every three seconds. These checks run locally. A detected switch clears affected results and cancels stale work. Refresh to load current data. A rapid switch back can escape detection if no other snapshot was saved. Changes in external credential stores may be invisible.
+- Hiding the main window clears dashboard results and pauses its scans. The tray can still refresh local quotas. Reopening checks settings and starts a fresh dashboard scan, including a Codex account request when Codex is selected and queries are allowed, even with scheduled refresh off.
+- Codex account snapshots are keyed by the exact home path, account ID and user subject. Ambiguous keys, inconsistent claims and logins that change during a query cannot use an offline snapshot. If the CLI is managing sign-in outside the local file, a successful response can be shown for that refresh only. Dial does not store access or refresh tokens in its history.
+- Local sessions, workspaces, quota observations and historical maxima belong to the directory. When Dial detects multiple logins there, it hides those details and stops merging local history for that directory. Account totals remain subject to the folder query policy. This also applies to tray quotas. When Dial confirms two distinct logins in one directory, it saves a shared-directory marker so isolation survives restarts, including offline and tray-only switches. A failed write can leave the marker in memory until the next retry. Old local records alone cannot reveal prior logins.
+- Other providers aggregate local data across the selected roots. Display names and plans are hints. Conflicting identities can result in a generic provider label. Refreshing clears previous dashboard results and tray values while the new lookup runs.
+- Signing out, removing source logs and rebuilding the scan cache do not erase retained Codex history. There is no automatic reassignment, purge or account retention deadline. Dial leaves unreadable history, unknown fields, duplicate keys and malformed object structures untouched. Before downgrading, quit all instances and keep a private backup of the configuration directory. Older builds may drop account snapshots when writing local history.
+
+### Reviewing saved Codex history
+
+In **Settings → Data & cache → Codex history**, select **View inventory** to see counts across directories and date coverage per saved account snapshot. Rows have no names or identifiers. The inventory reads the local history and storage metadata without starting scans, contacting the service or changing history.
+
+**View unassigned history** shows the selected Codex directory's retained daily token highs and counts of sessions by creation date. A missing value is different from zero. These local aggregates can span logins, even when hidden on the dashboard. Anyone with access to this app can reveal them. Dates and counts can disclose activity. The preview closes on focus loss, navigation away, hiding the window or detected context changes. Account actions are separate from this read-only preview.
+
+### Exporting and cleaning the current Codex snapshot
+
+Enable Codex, sign in and open **View inventory → Current Codex account**. Select an action and **Preview impact**. Dial resolves the current folder, account and user locally. It cannot select an account by the position of an anonymous row. The preview makes no service request. If the login, history or applicable UTC cutoff changes, open a new preview. You can review folder controls even after removing the last snapshot.
+
+- **Export account snapshot** opens a folder chooser after confirmation. Dial creates a new plaintext `dial-usage-*.json` containing the UTC fetch time, daily token counts and the lifetime total if available. It excludes account identifiers, credentials, paths and session records. Keep these activity dates and values private. Publication requires a filesystem that supports hard links. Existing files are never overwritten. A forced exit can leave a private temporary file in the chosen directory.
+- **Simulate automatic retention (read only)** compares 30, 90 and 365 UTC calendar days through today. Each row shows its cutoff and how many recorded days fall inside or outside the window. A zero-token day counts. Gaps do not. The preview reports the active snapshot, any known inactive copy, the presence of a lifetime total and the folder policy separately. It refuses future-dated active records. There is no confirmation step. Dial saves no rule and deletes nothing, even if all days fall outside a window. The next service response may include older days again.
+- **Keep the last 30, 90 or 365 UTC days** removes earlier service dates once. Today counts as one calendar day. Missing dates do not extend the range. The fetch time and lifetime total remain, so the latter can still include older usage. If all days would be removed, review the separate delete action. There is no scheduled purge.
+- **Delete entire account snapshot** removes daily records, fetch time and lifetime total from the active file. It leaves the query policy unchanged. **Delete and pause** also blocks subsequent account queries for every login in this folder. Dial records protection and any pause before replacing the active history. If interrupted, the snapshot can remain with protection and pause already enabled. Reopen the inventory to check.
+- **Clean the other copy** requires a separate preview and confirmation. It removes only this account's complete snapshot from the verified inactive format, including the original when v2 is active. It preserves the active file, other accounts and unassigned records. An unknown, missing or modified copy cannot be cleaned. Cleaning the original blocks direct rollback. Migrating again can copy any records still present in the active file.
+
+Quit other instances before cleaning. For a lasting local removal, use **Delete and pause**, then preview the other copy separately. Check both results. Cleanup cannot be undone in Dial. It leaves session logs, retained local records, scan caches, backups, exports and remote data in place. It does not securely erase disk blocks. A forced exit during replacement can leave a private temporary file. Older builds, manually restoring files and external tools can bypass these controls.
+
+### Controlling future collection and local visibility
+
+Use the same inventory to preview and confirm a folder policy. It persists across restarts, storage switches, rebuilds and window reopening. Each folder is independent. All three modes allow local scans and tray refreshes, subject to directory protection. Switching modes keeps existing snapshots.
+
+| Folder policy | Account query | Account snapshot on refresh |
+| --- | --- | --- |
+| Normal / resume | Yes | Save identifiable results and allow matching offline fallback. Service history can return after cleanup. |
+| Live only | Yes | Display only the current response. No saved fallback or new account snapshot. |
+| Paused | No | No account totals, saved fallback or new account snapshot. |
+
+A query already sent cannot be recalled. A stale response cannot publish to the updated history. Dial checks the policy before invoking the CLI and stops if it cannot read the manifest. If a managed folder is opened through a different path or its location cannot be verified, return to the original path. Keep the state file with the history. Older builds may still make requests.
+
+**Restore local details and tray quotas** applies only to a protection created by a single-login deletion with a verifiable owner digest. It requires the original account and user, no conflicting evidence and a separate confirmation. It keeps the query policy and does not recreate a snapshot. Choose this only for a folder you know has never been shared. Untagged logs can contain someone else's activity. A missing identity stays hidden. Detecting a different login permanently isolates local details. Older protection markers with unknown origin and confirmed mixed folders cannot be unlocked. Use a separate folder per login.
+
+### Optional history migration and rollback
+
+The default remains `usage-history.json`. Dial also maintains `usage-history.state.json` alongside it. This file tracks the selected format, write revisions, file digests, protection and query policies. Policy changes and snapshot deletion retain SHA-256 digests of folder paths and, when applicable, the login selector for isolation even after resuming. These markers contain no raw login IDs or paths. Someone who knows likely values can compare guesses. Keep these files private and back them up together while all instances are closed.
+
+- To migrate, quit other Dial instances, especially older builds. In **Settings → Data & cache → Codex history → View inventory**, review the migration warning and confirm. This creates a second private copy in `usage-history.v2.json`, checks all accounts and unassigned records, then switches the active file. The original stays unchanged during ordinary v2 writes. Only a separate, confirmed copy cleanup can remove its account snapshot. Allow space for both histories and a temporary file.
+- To test the switch and return immediately, turn off automatic refresh first. Reopen the inventory and choose rollback before refreshing, reopening the main window or otherwise updating history. The original and the staged copy must still match their initial contents. Rollback keeps the inactive copy and the isolation markers. A subsequent migration can reuse that file.
+- After a new v2 history write, direct rollback is blocked to avoid discarding updates. If an older build edits the frozen original, or a selected file is missing or damaged, Dial stops using that history. Quit all instances and preserve the whole set before investigating. Removing the state file or restoring only one file can lose isolation evidence or make the history unreadable.
+- A concurrent writer or storage switch can invalidate an in-flight result, even if the original format has already been restored. Refresh to query again. The lock coordinates cooperating versions only. File digests check consistency and do not encrypt data.
+
+### Diagnosing and restoring history state
+
+On ordinary history updates Dial writes compact JSON and calculates the active file checksum while writing. Existing indented files remain readable. Opening the inventory does not convert them. The full active history is still replaced on each update. When v2 is active, its frozen original is checked on read.
+
+After a successful history state update, Dial stores a local recovery point in `usage-history.checkpoint.json`. It contains a copy of the state metadata, including privacy rules and directory digests, plus checksums of the history files. It contains no usage payload or credentials. Treat it as private and include it when backing up the whole configuration directory.
+
+If the inventory cannot open, **Settings → Data & cache → Codex history → View inventory** shows a diagnosis. When the state file is missing or cannot be parsed and the completed checkpoint matches both history files, use **Preview recovery**. Review the counts for all folders, quit other Dial instances, then use **Confirm recovery**. Dial preserves a damaged original byte for byte in a separate `usage-history.damaged-*.json` and restores the state only. A new backup is synced to a private temporary file before publication via a hard link. If space, permissions, hard-link support or a conflicting backup prevents publication, recovery stops before replacing the damaged state. An existing identical backup can be reused. Restoring a missing state file needs no damaged-file backup. Reopen the inventory to check isolation and query settings. Future refreshes follow the recovered policy.
+
+If the checkpoint or migration state shows that `usage-history.json` previously existed and that file is missing, Dial stops the refresh before querying the account. This prevents another login from replacing lost history with a new snapshot. A folder protection marker saved before the first history write can still be used. A checkpoint cannot recreate missing usage records.
+
+A missing state file with a checkpoint blocks account requests, even when only legacy history exists. A readable conflicting primary, changed history, invalid checkpoint or incomplete write cannot authorize recovery. Without a verified recovery point, quit all instances and preserve the whole directory before investigating a complete trusted backup. Avoid deleting individual files. Legacy installations without a checkpoint remain compatible. If both metadata files are missing and there is no v2 file, Dial cannot distinguish this from a legacy installation. Checksums detect accidental changes and do not authenticate a manually restored set.
+
+### Refresh and storage behavior
+
+- Settings edits are applied in order. Each write merges the changed fields with the latest settings on disk. If another instance edits the same field, the last successful write wins. Running windows check for valid external settings on focus and in the background. Picking a directory uses the same save path. A later scan failure leaves the confirmed directory in place.
+- Each provider runs one scan at a time. Compatible requests share the result. A stronger request, such as rebuilding during a normal scan, gets one follow-up scan. The tray can use a dashboard result. A tray-only scan never requests Codex account activity.
+- Switching providers, changing the selected data directory or changing the chart period invalidates affected requests. Cancellation is checked between files and while waiting for Codex CLI replies. A partial scan displays a warning and leaves the last complete disk cache in place.
+- Scan caches use one SQLite file per provider under `ai-usage/scan-cache/` with the extension `.dial-cache`. The existing sibling `.json.lock` coordinates writers across processes. A competing scan can read a consistent snapshot and show fresh results without publishing its changes.
+- Each input file has an independent cache row. A complete scan commits updates and deletions together. An unchanged scan does not rewrite entries. SQLite can roll back an interrupted transaction on the next writable open. Fingerprints still include file identity, size, modification time and relevant SQLite WAL or rollback journals. Use **Rebuild cache** when an external tool preserves all observable metadata.
+- On first use, Dial imports matching entries from the previous v2 JSON cache and reparses changed inputs. Old JSON remains untouched for compatibility and takes additional space. After import, the SQLite cache takes precedence. Earlier formats and incompatible parsers require a rescan. An inaccessible or unrecognized database is left in place and Dial can still scan the source files.
+- Both cache formats can include private session metadata. Keep database files, their journals and legacy JSON private. Settings and retained usage history remain separate from the disposable scan cache.
 
 ## Current Scope
 
@@ -48,6 +136,7 @@ Dial is a small cross-platform Tauri desktop dashboard for local AI coding usage
 - Defaults to a 30-day chart period.
 - Auto refresh can be disabled or configured in minutes. Manual refresh resets the auto-refresh countdown.
 - Shows remaining usage in the system tray, with quota progress and live reset countdowns embedded in the macOS menu and shown in a Windows popup.
+- Closing the main window keeps Dial running in the system tray. On macOS, it also hides the Dock icon; choosing “Open Dial” in the menu restores the window and Dock icon. Use “Quit” in the tray menu to exit completely.
 
 ## Development
 
@@ -60,11 +149,72 @@ npm run dev
 
 `npm run dev` starts the Vite development server through Tauri. Use `npm run frontend:build` to build only the renderer into `dist/`.
 
+If a local build after moving or renaming the checkout reports missing Tauri permissions under the previous path, use a fresh Cargo target directory for the build. The generated files under `src-tauri/target` are separate from the private `ai-usage` configuration directory.
+
 Run tests:
 
 ```sh
 npm test
 ```
+
+### Native desktop acceptance
+
+With a clean checkout, install the locked dependencies using `npm ci`. Use a native Rust host with Cargo, rustfmt and Clippy installed. On Windows use an interactive session with MSVC build tools, the Windows SDK and WebView2. On Linux install the Tauri build libraries and desktop tools. The following packages cover Debian Bookworm and the Ubuntu job.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libssl-dev file libwebkit2gtk-4.1-dev \
+  libayatana-appindicator3-dev librsvg2-dev patchelf xvfb xauth x11-utils dbus-daemon openbox fonts-dejavu-core
+```
+
+Run as a regular desktop user. Without a Linux display the runner starts Xvfb, Openbox and a private D-Bus session with software rendering. It leaves the WebKit sandbox enabled.
+
+```sh
+npm run test:native -- --check
+npm run test:native
+```
+
+The first command reports prerequisites and skips the tests. The second runs preflight, default tests and build, formatting, both Clippy configurations and the desktop test, in that order. A failure stops the run and marks remaining steps as skipped. The runner prints the host and Rust target, isolates provider and configuration directories, and uses a separate native build cache. Run on each OS being evaluated. Cross-compilation alone cannot verify a WebView or system tray.
+
+[Native desktop acceptance](.github/workflows/native-acceptance.yml) runs only when dispatched manually. Windows and Ubuntu run independently, each starting with a clean dependency install. A failed job fails the workflow without cancelling the other platform. This workflow has read-only repository access, requires no signing credentials and never packages or publishes releases.
+
+To run just the desktop scenario from a graphical session with `rustc` on PATH, use the following command.
+
+```sh
+npm run test:desktop
+```
+
+The command builds a debug-only binary with bundled Vite assets under `src-tauri/target/desktop-acceptance`. It starts a visible test window, operates the actual WebView controls, checks tray state through IPC and verifies local files and request counts. Let both test windows manage focus until the runner exits. It exercises offline fallback, retention simulation, live and paused policies, recovery of a missing state file, selective deletion, local visibility, a login switch and closing and reopening the window.
+
+While a rebuild is blocked the test starts a second app with its own WebView. It reads the shared offline snapshot and confirms a pause from that window. The first window must reject the old confirmation and stop its query before the RPC timeout. During migration the test process deliberately exits with code 86. The runner verifies the interruption marker and reopens the same temporary profile to retry migration and roll back. Both launches must pass. A native fixture handles all account requests. The test build bypasses CLI discovery and uses a separate temporary configuration. Production builds exclude the test command. The desktop scenario runs separately from `npm test`, which includes a native subprocess test without a GUI.
+
+### Synthetic benchmarks
+
+Run the optional synthetic usage benchmarks with the same development dependencies.
+
+```sh
+npm run bench:usage
+```
+
+The frontend benchmark checks five 90-day chart models and two 512-point quota histories. The Rust test generates 420 days of Claude Code logs in a temporary directory and compares cold, cached, incremental and forced scans. It checks totals, cache reuse and full result equality across equivalent scans. Timings are diagnostic and exclude WebView rendering. The benchmark selects only the synthetic test and does not require a Codex login.
+
+To compare whole-file JSON with a 64-shard prototype and exercise legacy imports, process crashes and concurrent writers against the same 420-day workload, run the isolated cache suite.
+
+```sh
+npm run bench:cache
+```
+
+The suite runs serially and uses synthetic files. Its SQLite counters measure inserted, updated and deleted rows and the encoded entry size. Physical disk traffic also includes indexes, pages and rollback journals. The sharding experiment measures storage operations only. See the [performance and recovery results](docs/usage-review.md) for the test boundaries.
+
+To measure Codex history updates, offline refresh, retention preview and checkpoint recovery with four synthetic accounts, 1,825 days per account and 29,200 sessions, run the release benchmark.
+
+```sh
+npm run bench:history
+```
+
+The three cases cover legacy storage and v2 with either a compact or an indented frozen original. The benchmark reports elapsed microseconds and counts bytes in each synced JSON file, including temporary checkpoint states. Device traffic can differ due to filesystem metadata, caching and journaling. It calls the provider with synthetic service responses and excludes external CLI latency and WebView rendering.
+
+The same command also runs a test-only SQLite experiment against the legacy JSON writer. It holds the session count constant across one and four folders, verifies complete history after each transaction, measures database pages written and pre-commit journal size separately, and reopens the database after process exits on either side of commit. No application code reads this database. The experiment and write-side retention tests use temporary data only. See the [measurements and tradeoffs](docs/usage-review.md).
 
 Run formatting and lint checks:
 
