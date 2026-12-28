@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 - Unreleased
+## 0.3.0 - 2026-12-28
 
 Before upgrading, quit all Dial instances and back up the entire ai-usage folder. Avoid running different versions together or downgrading in place. By default, the Codex dashboard queries account usage through the local Codex CLI. Pause queries in Settings → Data & cache → Codex history.
 
