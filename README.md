@@ -309,7 +309,7 @@ Outputs:
 - `src-tauri/target/release/bundle/deb/Dial_<version>_<arch>.deb`
 - `src-tauri/target/release/bundle/deb/Dial_<version>_<arch>.deb.sig` (required for the updater)
 
-If the local bundler omits the DEB signature, sign the final DEB with `npx tauri signer sign <path-to-deb>` using the same updater key. The signed Linux workflow handles this fallback automatically.
+If the local bundler omits the DEB signature, sign the final DEB with the same updater key. For a local key file, use `env -u TAURI_SIGNING_PRIVATE_KEY npx tauri signer sign --private-key-path "$HOME/.tauri/dial.key" <path-to-deb>`. The signed Linux workflow handles this fallback automatically.
 
 Install AppImage:
 
@@ -383,6 +383,8 @@ npm run updater:latest -- --artifacts release-artifacts --output release-artifac
 ```
 
 Compare `notes.md` with the version entry in [CHANGELOG.md](CHANGELOG.md). The update dialog uses the first paragraph. Inspect each platform URL and signature in `latest.json`. The generated URLs point to future release assets. Keep the public updater feed unchanged during testing. Use disposable profiles and synthetic data for upgrade trials. Check Windows, AppImage and DEB separately, including settings, retained history and the account query policy. Verifying a manifest alone does not exercise installation.
+
+For the v0.2.0 installer trial, dispatch [Native desktop acceptance](.github/workflows/native-acceptance.yml) on the same branch with the successful Build run ID as `upgrade_run`. An empty input runs the ordinary desktop suite. The trial checks the source revision, pins the previous installers by SHA-256 and verifies all three candidate signatures with the public key from the old DEB. Fresh hosted VMs start the previous release, generate synthetic history, remove its source, install the selected update and verify data preservation and backup restoration. AppImage runs in extract-and-run mode. This tests the installer paths separately from the public in-app update prompt.
 
 #### Repairing an existing release
 

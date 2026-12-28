@@ -2,12 +2,19 @@ name: Native desktop acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      upgrade_run:
+        description: "Optional signed Build run ID for a v0.2.0 installer upgrade trial only"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   desktop:
+    if: inputs.upgrade_run == ''
     strategy:
       fail-fast: false
       matrix:
@@ -36,3 +43,57 @@ jobs:
             xvfb xauth x11-utils dbus-daemon openbox fonts-dejavu-core
       - run: npm ci --no-fund --no-audit
       - run: npm run test:native
+
+  upgrade:
+    if: inputs.upgrade_run != '' && github.ref_type == 'branch'
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a successful Build of this branch and application source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.upgrade_run }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -er '
+            select(.path == ".github/workflows/build.yml" and .event == "workflow_dispatch"
+              and .head_branch == env.GITHUB_REF_NAME and .conclusion == "success") | .head_sha')
+          [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$source_sha" HEAD
+          git diff --exit-code "$source_sha" HEAD -- . ':!README.md' ':!docs/usage-review.md' \
+            ':!.github/workflows/native-acceptance.yml' ':!tests/desktop/upgrade.py'
+          echo "Verified Build $RUN_ID at $source_sha"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dial-*
+          path: release-artifacts
+          run-id: ${{ inputs.upgrade_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Exercise NSIS upgrade
+        if: runner.os == 'Windows'
+        env:
+          DIAL_RUNNER: ${{ runner.environment }}
+        run: python -u tests/desktop/upgrade.py
+      - name: Exercise DEB and AppImage upgrades
+        if: runner.os == 'Linux'
+        env:
+          DIAL_RUNNER: ${{ runner.environment }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libfuse2t64 xvfb xauth dbus-daemon openbox
+          dbus-run-session -- xvfb-run -a bash -ec 'openbox --sm-disable & python3 -u tests/desktop/upgrade.py'
