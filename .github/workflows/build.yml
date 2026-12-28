@@ -209,7 +209,8 @@ jobs:
     name: Linux
     needs: preflight
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'linux' || inputs.platform == 'all' }}
-    runs-on: ubuntu-latest
+    # AppImage bundles host libraries. Newer images require glibc unavailable on 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       HAS_UPDATER_SIGNING: ${{ secrets.AI_USAGE_UPDATER_PUBLIC_KEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}

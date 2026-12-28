@@ -173,7 +173,9 @@ def trial(root, kind, feed):
     saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
     assert settings.items() <= saved.items()
     assert not (config / "usage-history.v2.json").exists()
-    config.rename(profile / "preserved-new")
+    # Windows Roaming AppData and RUNNER_TEMP can be on separate volumes.
+    preserved = Path(tempfile.mkdtemp(dir=config.parent, prefix="dial-preserved-"))
+    config.rename(preserved / config.name)
     shutil.copytree(backup, config)
     for file in backup.rglob("*"):
         if file.is_file():
