@@ -117,16 +117,23 @@ test("native cleanup waits for the document portal and retries directory races",
   let waits = 0;
   let passes = 0;
   await cleanupTempDir("fixture", {
-    stat: path => ({ dev: path === join("fixture", "runtime", "doc") && !waits ? 2 : 1 }),
+    stat(path) {
+      if (path !== join("fixture", "runtime", "doc")) return { dev: 1 };
+      if (waits === 0) return { dev: 2 };
+      // D-Bus has exited but the FUSE mount is still disconnecting.
+      const code = ["ECONNABORTED", "ENOTCONN"][waits - 1];
+      if (code) throw Object.assign(new Error(code), { code });
+      return undefined;
+    },
     remove() {
-      assert.ok(waits > 0, "must not traverse the mounted portal");
+      assert.ok(waits >= 3, "must not traverse the mounted portal");
       const code = ["EISDIR", "EBUSY", "EPERM"][passes++];
       if (code) throw Object.assign(new Error(code), { code });
     },
     wait: async ms => { assert.ok(ms > 0); waits++; }
   });
   assert.equal(passes, 4);
-  assert.equal(waits, 4);
+  assert.equal(waits, 6);
 });
 
 test("cleanup preserves persistent and unexpected errors with bounded retries", async () => {

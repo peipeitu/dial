@@ -144,7 +144,9 @@ export function runStages(stages, checkOnly, log = console.log) {
 
 // WebView helpers can write after the app exits. Retry from the root so each
 // pass enumerates new files instead of repeatedly removing a nonempty directory.
-const retryable = new Set(["ENOTEMPTY", "EISDIR", "EBUSY", "EPERM", "EACCES", "ENOTCONN", "EMFILE", "ENFILE"]);
+const retryable = new Set([
+  "ENOTEMPTY", "EISDIR", "EBUSY", "EPERM", "EACCES", "ECONNABORTED", "ENOTCONN", "EMFILE", "ENFILE"
+]);
 
 export async function cleanupTempDir(root, { remove = rmSync, stat = lstatSync, wait = delay } = {}) {
   for (let attempt = 0; ; attempt++) {
