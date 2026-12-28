@@ -13,18 +13,16 @@ const encodedPublicKey = Buffer.from(publicKeyText).toString("base64");
 const encodedSignature = Buffer.from(signatureText).toString("base64");
 const signedArtifact = Buffer.from("test");
 
-function manifestFixture() {
+function manifestFixture(version = "1.2.3") {
+  const prefix = `https://github.com/owner/repo/releases/download/v${version}/Dial_${version}`;
+  const appImage = { signature: encodedSignature, url: `${prefix}_amd64.AppImage` };
   return {
-    version: "1.2.3",
+    version,
     platforms: {
-      "windows-x86_64": {
-        signature: encodedSignature,
-        url: "https://github.com/owner/repo/releases/download/v1.2.3/Dial_1.2.3_x64-setup.exe",
-      },
-      "linux-x86_64": {
-        signature: encodedSignature,
-        url: "https://github.com/owner/repo/releases/download/v1.2.3/Dial_1.2.3_amd64.AppImage",
-      },
+      "windows-x86_64": { signature: encodedSignature, url: `${prefix}_x64-setup.exe` },
+      "linux-x86_64": appImage,
+      "linux-x86_64-appimage": { ...appImage },
+      "linux-x86_64-deb": { signature: encodedSignature, url: `${prefix}_amd64.deb` },
     },
   };
 }
@@ -45,6 +43,67 @@ function mockResponse({ status = 200, json, text = "", data = Buffer.alloc(0) } 
     },
   };
 }
+
+test("v0.3.0 requires a DEB and an exact AppImage alias", () => {
+  const validate = (manifest) => validateManifest(manifest, "owner/repo", "v0.3.0");
+  const manifest = manifestFixture("0.3.0");
+  validate(manifest);
+  const deb = manifest.platforms["linux-x86_64-deb"];
+  delete manifest.platforms["linux-x86_64-deb"];
+  assert.throws(() => validate(manifest), /missing linux-x86_64-deb/);
+  manifest.platforms["linux-x86_64-deb"] = manifest.platforms["linux-x86_64"];
+  assert.throws(() => validate(manifest), /does not end with \.deb/);
+  manifest.platforms["linux-x86_64-deb"] = deb;
+
+  const alias = manifest.platforms["linux-x86_64-appimage"];
+  delete manifest.platforms["linux-x86_64-appimage"];
+  assert.throws(() => validate(manifest), /linux-x86_64-appimage/);
+  for (const field of ["url", "signature"]) {
+    manifest.platforms["linux-x86_64-appimage"] = { ...alias, [field]: "different" };
+    assert.throws(() => validate(manifest), /linux-x86_64-appimage/);
+  }
+});
+
+test("v0.2.0 release verification still accepts just NSIS and AppImage", async () => {
+  const manifest = manifestFixture("0.2.0");
+  delete manifest.platforms["linux-x86_64-deb"];
+  delete manifest.platforms["linux-x86_64-appimage"];
+  await verifyUpdaterRelease({
+    repo: "owner/repo",
+    tag: "v0.2.0",
+    encodedPublicKey,
+    attempts: 1,
+    async fetchImpl(url) {
+      if (url.endsWith("/latest.json")) return mockResponse({ json: manifest });
+      if (url.endsWith(".sig")) return mockResponse({ text: encodedSignature });
+      return mockResponse({ data: signedArtifact });
+    },
+    log() {},
+  });
+});
+
+test("latest and tagged manifests must agree on DEB before downloading packages", async () => {
+  const tagged = manifestFixture();
+  for (const field of ["url", "signature"]) {
+    const latest = manifestFixture();
+    const deb = latest.platforms["linux-x86_64-deb"];
+    deb[field] = field === "url" ? deb.url.replace("Dial_", "Other_") : "different";
+    await assert.rejects(
+      verifyUpdaterRelease({
+        repo: "owner/repo",
+        tag: "v1.2.3",
+        encodedPublicKey,
+        attempts: 1,
+        async fetchImpl(url) {
+          assert.ok(url.endsWith("/latest.json"));
+          return mockResponse({ json: url.includes("/releases/latest/") ? latest : tagged });
+        },
+        log() {},
+      }),
+      /does not match linux-x86_64-deb/,
+    );
+  }
+});
 
 test("manifest validation rejects asset names with whitespace", () => {
   const manifest = manifestFixture();
@@ -95,10 +154,7 @@ test("release verification downloads and cryptographically verifies released ass
     if (url.endsWith("/latest.json")) {
       return mockResponse({ json: manifest });
     }
-    if (url.endsWith(".exe.sig")) {
-      return mockResponse({ text: `${encodedSignature}\n` });
-    }
-    if (url.endsWith(".AppImage.sig")) {
+    if (url.endsWith(".sig")) {
       return mockResponse({ text: `${encodedSignature}\n` });
     }
     if (Object.values(manifest.platforms).some((entry) => entry.url === url)) {
@@ -118,14 +174,14 @@ test("release verification downloads and cryptographically verifies released ass
     log() {},
   });
 
+  const assets = [
+    manifest.platforms["windows-x86_64"].url,
+    manifest.platforms["linux-x86_64"].url,
+    manifest.platforms["linux-x86_64-deb"].url,
+  ];
   assert.deepEqual(
-    requested
-      .filter(([url]) => Object.values(manifest.platforms).some((entry) => entry.url === url))
-      .map(([url]) => url),
-    [
-      manifest.platforms["windows-x86_64"].url,
-      manifest.platforms["linux-x86_64"].url,
-    ],
+    requested.map(([url]) => url).filter((url) => !url.endsWith("/latest.json")).sort(),
+    assets.flatMap((url) => [url, `${url}.sig`]).sort(),
   );
   assert.equal(requested.some(([, method]) => method === "HEAD"), false);
   assert.deepEqual(
@@ -178,7 +234,7 @@ test("release verification retries content mismatches and refetches manifests", 
         text: windowsSignatureReads === 1 ? "stale signature" : encodedSignature,
       });
     }
-    if (url.endsWith(".AppImage.sig")) return mockResponse({ text: encodedSignature });
+    if (url.endsWith(".sig")) return mockResponse({ text: encodedSignature });
     return mockResponse({ data: signedArtifact });
   };
 
@@ -221,12 +277,12 @@ test("release verification rejects a latest alias that points to another version
   );
 });
 
-test("release verification rejects a released artifact that does not match its signature", async () => {
+test("release verification rejects a released DEB that does not match its signature", async () => {
   const manifest = manifestFixture();
   const fetchImpl = async (url) => {
     if (url.endsWith("/latest.json")) return mockResponse({ json: manifest });
     if (url.endsWith(".sig")) return mockResponse({ text: encodedSignature });
-    return mockResponse({ data: Buffer.from("tampered") });
+    return mockResponse({ data: url.endsWith(".deb") ? Buffer.from("tampered") : signedArtifact });
   };
 
   await assert.rejects(
@@ -240,6 +296,6 @@ test("release verification rejects a released artifact that does not match its s
       fetchImpl,
       log() {},
     }),
-    /released artifact verification failed/,
+    /linux-x86_64-deb released artifact verification failed/,
   );
 });

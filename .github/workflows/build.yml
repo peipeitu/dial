@@ -209,7 +209,8 @@ jobs:
     name: Linux
     needs: preflight
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'linux' || inputs.platform == 'all' }}
-    runs-on: ubuntu-latest
+    # AppImage bundles host libraries. Newer images require glibc unavailable on 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       HAS_UPDATER_SIGNING: ${{ secrets.AI_USAGE_UPDATER_PUBLIC_KEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
@@ -263,7 +264,16 @@ jobs:
 
       - name: Package signed
         if: ${{ (startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.package)) && env.HAS_UPDATER_SIGNING == 'true' }}
-        run: npm run package:linux
+        shell: bash
+        run: |
+          npm run package:linux
+          shopt -s nullglob
+          debs=(src-tauri/target/release/bundle/deb/*.deb)
+          [[ ${#debs[@]} -eq 1 ]]
+          if [[ ! -s "${debs[0]}.sig" ]]; then
+            ./node_modules/.bin/tauri signer sign "${debs[0]}" > /dev/null
+          fi
+          test -s "${debs[0]}.sig"
         working-directory: ${{ env.SOURCE_DIR }}
         env:
           AI_USAGE_UPDATER_PUBLIC_KEY: ${{ secrets.AI_USAGE_UPDATER_PUBLIC_KEY }}
@@ -284,6 +294,7 @@ jobs:
             ${{ env.SOURCE_DIR }}/src-tauri/target/release/bundle/appimage/*.AppImage
             ${{ env.SOURCE_DIR }}/src-tauri/target/release/bundle/appimage/*.sig
             ${{ env.SOURCE_DIR }}/src-tauri/target/release/bundle/deb/*.deb
+            ${{ env.SOURCE_DIR }}/src-tauri/target/release/bundle/deb/*.deb.sig
           if-no-files-found: error
           retention-days: 1
 
@@ -325,12 +336,12 @@ jobs:
           path: release-artifacts
 
       - name: Verify updater signatures
-        run: npm run updater:verify-signatures -- --artifacts release-artifacts
+        run: npm run updater:verify-signatures -- --artifacts release-artifacts --tag "$RELEASE_TAG"
         env:
           AI_USAGE_UPDATER_PUBLIC_KEY: ${{ secrets.AI_USAGE_UPDATER_PUBLIC_KEY }}
 
       - name: Generate updater manifest
-        run: node scripts/write-latest-json.js --artifacts release-artifacts --output release-artifacts/latest.json --repo "${{ github.repository }}" --tag "$RELEASE_TAG"
+        run: node scripts/write-latest-json.js --artifacts release-artifacts --output release-artifacts/latest.json --release-notes "$RUNNER_TEMP/notes.md" --repo "${{ github.repository }}" --tag "$RELEASE_TAG"
 
       - name: Inspect release state
         id: release_state
@@ -378,7 +389,7 @@ jobs:
         if: ${{ steps.release_state.outputs.should_mutate == 'true' }}
         run: |
           if [[ "$RELEASE_EXISTS" != "true" ]]; then
-            gh release create "$RELEASE_TAG" --draft --verify-tag --title "Dial $RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" --draft --verify-tag --title "Dial $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
           elif [[ "$RELEASE_IS_DRAFT" != "true" ]]; then
             gh release edit "$RELEASE_TAG" --draft
           else

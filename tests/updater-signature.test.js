@@ -45,7 +45,7 @@ test("updater signature verification rejects a different public key", () => {
   );
 });
 
-test("artifact verification checks both release platforms", (t) => {
+test("artifact verification requires signed DEB by default and preserves legacy repair", (t) => {
   const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), "dial-signatures-"));
   t.after(() => fs.rmSync(artifactsDir, { recursive: true, force: true }));
 
@@ -55,16 +55,34 @@ test("artifact verification checks both release platforms", (t) => {
     fs.writeFileSync(`${artifact}.sig`, encodedSignature);
   }
 
-  const result = spawnSync(
-    process.execPath,
-    [script, "--artifacts", artifactsDir],
-    {
+  const run = (...args) =>
+    spawnSync(process.execPath, [script, "--artifacts", artifactsDir, ...args], {
       encoding: "utf8",
       env: { ...process.env, AI_USAGE_UPDATER_PUBLIC_KEY: encodedPublicKey },
-    },
-  );
+    });
 
+  const expectFailure = (pattern, ...args) => {
+    const result = run(...args);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, pattern);
+  };
+
+  const legacy = run("--tag", "v0.2.0");
+  assert.equal(legacy.status, 0, legacy.stderr);
+  expectFailure(/Expected exactly one Linux DEB/);
+  expectFailure(/Expected exactly one Linux DEB/, "--tag", "v0.3.0");
+
+  const deb = path.join(artifactsDir, "Dial_1.2.3_amd64.deb");
+  fs.writeFileSync(deb, "test");
+  expectFailure(/Missing updater signature.*\.deb/);
+  fs.writeFileSync(`${deb}.sig`, encodedSignature);
+
+  const result = run();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Windows|x64-setup\.exe/);
   assert.match(result.stdout, /AppImage/);
+  assert.match(result.stdout, /amd64\.deb/);
+
+  fs.writeFileSync(deb, "modified");
+  expectFailure(/signature verification failed/, "--tag", "v0.3.0");
 });

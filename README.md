@@ -6,6 +6,14 @@
 
 Dial is a small cross-platform Tauri desktop dashboard for AI coding usage statistics. It reads Codex account token activity through the official app-server and reads local data for session details and other providers.
 
+## Upgrading to 0.3.0
+
+1. **Quit every running copy of Dial from the tray menu and privately back up the entire `ai-usage` folder before upgrading.** Closing the window leaves Dial running. The usual locations are `%APPDATA%\ai-usage` on Windows, `$XDG_CONFIG_HOME/ai-usage` (normally `~/.config/ai-usage`) on Linux and `~/Library/Application Support/ai-usage` on macOS.
+2. Keep one version active. Older builds can overwrite newer history, discard account snapshots or bypass folder protections. Avoid downgrading in place. If you need to return to an older build, quit all instances, preserve the complete newer folder separately and use the intact pre-upgrade backup with the older build. Changes since that backup will be absent.
+3. The Codex dashboard queries the service through your signed-in Codex CLI by default, even on first launch with scheduled refresh off. To stop future queries for a folder, open **Settings → Data & cache → Codex history → View inventory**, select **Pause account queries**, preview and confirm. This leaves existing data in place. See [folder controls](#controlling-future-collection-and-local-visibility).
+
+Dial reuses existing settings and history. No manual migration is required. The first scan may rebuild caches and use extra disk space. Deleting session logs leaves retained history in place. [History migration](#optional-history-migration-and-rollback) is optional and its rollback changes the storage format only.
+
 ## Supported AI Sources
 
 - Codex
@@ -63,7 +71,7 @@ Dial uses a sibling `usage-history.json.lock` file to coordinate history updates
 - Codex account snapshots are keyed by the exact home path, account ID and user subject. Ambiguous keys, inconsistent claims and logins that change during a query cannot use an offline snapshot. If the CLI is managing sign-in outside the local file, a successful response can be shown for that refresh only. Dial does not store access or refresh tokens in its history.
 - Local sessions, workspaces, quota observations and historical maxima belong to the directory. When Dial detects multiple logins there, it hides those details and stops merging local history for that directory. Account totals remain subject to the folder query policy. This also applies to tray quotas. When Dial confirms two distinct logins in one directory, it saves a shared-directory marker so isolation survives restarts, including offline and tray-only switches. A failed write can leave the marker in memory until the next retry. Old local records alone cannot reveal prior logins.
 - Other providers aggregate local data across the selected roots. Display names and plans are hints. Conflicting identities can result in a generic provider label. Refreshing clears previous dashboard results and tray values while the new lookup runs.
-- Signing out, removing source logs and rebuilding the scan cache do not erase retained Codex history. There is no automatic reassignment, purge or account retention deadline. Dial leaves unreadable history, unknown fields, duplicate keys and malformed object structures untouched. Before downgrading, quit all instances and keep a private backup of the configuration directory. Older builds may drop account snapshots when writing local history.
+- Signing out, removing source logs and rebuilding the scan cache do not erase retained Codex history. There is no automatic reassignment, purge or account retention deadline. Dial leaves unreadable history, unknown fields, duplicate keys and malformed object structures untouched. See [upgrade and backup precautions](#upgrading-to-030).
 
 ### Reviewing saved Codex history
 
@@ -296,21 +304,24 @@ npm run package:linux
 
 Outputs:
 
-- `src-tauri/target/release/bundle/appimage/dial_<version>_<arch>.AppImage`
-- `src-tauri/target/release/bundle/appimage/dial_<version>_<arch>.AppImage.sig`
-- `src-tauri/target/release/bundle/deb/dial_<version>_<arch>.deb`
+- `src-tauri/target/release/bundle/appimage/Dial_<version>_<arch>.AppImage`
+- `src-tauri/target/release/bundle/appimage/Dial_<version>_<arch>.AppImage.sig`
+- `src-tauri/target/release/bundle/deb/Dial_<version>_<arch>.deb`
+- `src-tauri/target/release/bundle/deb/Dial_<version>_<arch>.deb.sig` (required for the updater)
+
+If the local bundler omits the DEB signature, sign the final DEB with the same updater key. For a local key file, use `env -u TAURI_SIGNING_PRIVATE_KEY npx tauri signer sign --private-key-path "$HOME/.tauri/dial.key" <path-to-deb>`. The signed Linux workflow handles this fallback automatically.
 
 Install AppImage:
 
 ```sh
-chmod +x src-tauri/target/release/bundle/appimage/dial_*_amd64.AppImage
-./src-tauri/target/release/bundle/appimage/dial_*_amd64.AppImage
+chmod +x src-tauri/target/release/bundle/appimage/Dial_*_amd64.AppImage
+./src-tauri/target/release/bundle/appimage/Dial_*_amd64.AppImage
 ```
 
 Install Debian package:
 
 ```sh
-sudo apt install ./src-tauri/target/release/bundle/deb/dial_*_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/Dial_*_amd64.deb
 ```
 
 Package filenames include the current package version and target architecture, so adjust the examples if your generated filename differs.
@@ -319,7 +330,9 @@ Package filenames include the current package version and target architecture, s
 
 Automatic updates are enabled only for Windows and Linux release builds. macOS is intentionally not wired to the updater or release packaging yet.
 
-Generate updater signing keys once:
+Starting with 0.3.0, `latest.json` maps `linux-x86_64-deb` to the Debian package and its own `.deb.sig` signature. Both `linux-x86_64-appimage` and the legacy `linux-x86_64` key point to the same AppImage and signature. Windows uses `windows-x86_64` for the NSIS installer. The three updater signatures are independent of Windows Authenticode, Debian repository signing and optional AppImage GPG signing.
+
+Keep the existing production signing key for upgrades. Installed clients trust the corresponding embedded public key. Generate a new key only when setting up a separate update channel for the first time.
 
 ```sh
 npx tauri signer generate -w ~/.tauri/dial.key
@@ -349,24 +362,36 @@ Tagged releases require these GitHub Actions repository secrets:
 - `TAURI_SIGNING_PRIVATE_KEY`: the complete contents of `dial.key`, not a local file path.
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the private-key password when the key is encrypted; omit it for an unencrypted key.
 
-Tagged builds fail before packaging when the public or private key is missing. Unsigned packages are available only through a manual `workflow_dispatch` build. CI verifies both installers against the configured public key before uploading them to a draft release. After publishing, it verifies the tag-specific manifest and client-facing `latest` manifest, downloads both released installers, and cryptographically verifies them against their uploaded signatures and the configured public key; a failed public verification returns the release to draft.
+Tagged builds fail before packaging when the public or private key is missing. For 0.3.0, CI verifies the Windows installer, AppImage and DEB against the configured public key before uploading them to a draft release. After publishing, CI checks both the tag-specific and client-facing `latest` manifests and verifies the public downloads and signatures. A failed public verification returns a newly published release to draft.
 
-A normal rerun never overwrites an existing published release: it verifies the public assets and exits successfully when they are healthy. If the current latest release is published but broken, start the current workflow from `main` and explicitly select the source tag to rebuild:
-
-```sh
-gh workflow run build.yml --ref main -f platform=all -f package=true -f repair_release=true -f release_tag=v0.2.0
-```
-
-Repair mode is accepted only for an existing release. A published target must be the current GitHub Latest release; a Draft target may resume an interrupted repair only when it is not older than the current Latest release. Repair keeps the current workflow tooling on `main` while building the application source from `release_tag`. Release publication jobs share a repository-wide queue, and the workflow checks GitHub Latest again immediately before publishing, so concurrent or historical runs cannot move the updater channel backwards.
-
-For a local signed release dry run, generate the manifest from already-built Windows and Linux artifacts:
-
-```sh
-npm run updater:latest -- --artifacts release-artifacts --output release-artifacts/latest.json --repo peipeitu/dial --tag v0.2.0
-```
-
-Linux AppImage GPG signing is optional and separate from the updater signature:
+Linux AppImage GPG signing is optional and separate from the updater signature. To enable it for a local build, use the following command.
 
 ```sh
 SIGN=1 SIGN_KEY="your-gpg-key-id" APPIMAGETOOL_FORCE_SIGN=1 npm run package:linux
 ```
+
+#### Signed rehearsal without publishing
+
+Run [Build](.github/workflows/build.yml) manually on the reviewed **branch** with `platform=all`, `package=true`, `repair_release=false` and `release_tag` empty. Never select a tag for a rehearsal. A tag or repair dispatch enables the release job. Check the commit SHA and confirm that **Package signed** ran on both platforms, **Package unsigned** was skipped and the release job was skipped. Download both artifact archives within one day.
+
+Extract the three installers and their matching `.sig` files into an empty `release-artifacts` directory. With `AI_USAGE_UPDATER_PUBLIC_KEY` set to the public key trusted by the previous release, run these local checks. The `--tag` argument supplies an expected version and creates no Git tag.
+
+```sh
+npm run release:check -- --tag v0.3.0 --latest-tag v0.2.0
+npm run updater:verify-signatures -- --artifacts release-artifacts --tag v0.3.0
+npm run updater:latest -- --artifacts release-artifacts --output release-artifacts/latest.json --release-notes release-artifacts/notes.md --repo peipeitu/dial --tag v0.3.0
+```
+
+Compare `notes.md` with the version entry in [CHANGELOG.md](CHANGELOG.md). The update dialog uses the first paragraph. Inspect each platform URL and signature in `latest.json`. The generated URLs point to future release assets. Keep the public updater feed unchanged during testing. Use disposable profiles and synthetic data for upgrade trials. Check Windows, AppImage and DEB separately, including settings, retained history and the account query policy. Verifying a manifest alone does not exercise installation.
+
+For the v0.2.0 installer trial, dispatch [Native desktop acceptance](.github/workflows/native-acceptance.yml) on the same branch with the successful Build run ID as `upgrade_run`. An empty input runs the ordinary desktop suite. The trial checks the source revision, pins the previous installers by SHA-256 and verifies all three candidate signatures with the public key from the old DEB. Fresh hosted VMs start the previous release, generate synthetic history, remove its source, install the selected update and verify data preservation and backup restoration. The Linux build and trial use Ubuntu 24.04 so bundled AppImage libraries remain compatible with that system. AppImage runs in extract-and-run mode. This tests the installer paths separately from the public in-app update prompt.
+
+#### Repairing an existing release
+
+A normal rerun verifies the public assets and leaves an existing published release intact. Repair mode can replace live assets. Use it only for a confirmed problem with an existing release. Run the workflow from `main` and replace `vX.Y.Z` with the exact source tag.
+
+```sh
+gh workflow run build.yml --ref main -f platform=all -f package=true -f repair_release=true -f release_tag=vX.Y.Z
+```
+
+A published target must be the current GitHub Latest release. A draft may resume an interrupted repair only if it is at least as recent as the current Latest release. Repair uses workflow tooling from `main` to build application source from `release_tag`. Publication jobs share a repository-wide queue and check GitHub Latest again immediately before publishing to prevent moving the updater channel backwards.
