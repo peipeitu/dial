@@ -1,12 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - Unreleased
 
-- Show Codex account activity for 1, 7 and 30 service days, with date coverage and offline snapshots for the same login. Keep local sessions, estimates and quota windows separate.
-- Add a Codex history inventory, account export, cleanup previews and folder query controls. Review migration, rollback and recovery options before changing stored data. Retention previews never delete data automatically.
-- Hide local Codex details when logins conflict. Stop refreshing if a checkpoint or migration record shows that the original history file is missing.
-- Reduce duplicate counts across overlapping local logs. Keep undated Claude usage out of time windows and preserve known Codex session dates when source timestamps are unavailable.
-- Reuse unchanged scan cache entries, coordinate concurrent refreshes and clear unavailable quota tabs when a scan fails or the account changes.
+Before upgrading, quit all Dial instances and back up the entire ai-usage folder. Avoid running different versions together or downgrading in place. By default, the Codex dashboard queries account usage through the local Codex CLI. Pause queries in Settings → Data & cache → Codex history.
+
+- See Codex token activity for 1, 7 and 30 calendar days through the latest service date. Charts show gaps in coverage. If a query fails, Dial can show a saved snapshot for the same folder, account and user. Local estimates never fill missing account totals.
+- See quota progress and live reset countdowns in the Windows tray popup and macOS menu. Tray refreshes use local data. Expired windows and stale selections clear when the underlying data becomes unavailable.
+- Keep local Codex usage history after deleting session logs. Review unassigned history separately. When Dial detects multiple logins in one folder, it hides local details and tray quotas to protect privacy.
+- Inspect saved history, export the current account snapshot and preview cleanup before confirming. Compare 30, 90 and 365 UTC days without scheduling deletion. A later query can restore deleted activity. Pause queries or query without saving for each folder.
+- Keep the existing history format by default. Optional migration preserves the original and allows rollback while both copies remain unchanged. Recovery checks file integrity and stops account queries if a known history file is missing.
+- Reduce double counting across overlapping logs. Exclude undated Claude usage from time windows and preserve known Codex session dates when timestamps are missing. Reuse unchanged scan cache entries and discard stale refreshes after a login or settings change.
+- Linux DEB installations now receive a signed DEB update. AppImage installations continue to receive the signed AppImage.
 
 ## 0.2.0 - 2026-08-08
 

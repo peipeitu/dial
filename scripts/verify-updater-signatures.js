@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { compareSemanticVersions } = require("./check-release.js");
 
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
@@ -128,16 +129,27 @@ function findOne(files, suffix, label) {
   return matches[0];
 }
 
-function verifyUpdaterArtifacts(artifactsDir, encodedPublicKey) {
+// One entry per distinct download. The AppImage-specific key aliases linux-x86_64.
+function requiredArtifacts(tag) {
+  const artifacts = {
+    "windows-x86_64": { suffix: ".exe", label: "Windows NSIS installer" },
+    "linux-x86_64": { suffix: ".AppImage", label: "Linux AppImage" },
+  };
+  if (!tag || compareSemanticVersions(tag, "0.3.0") >= 0) {
+    artifacts["linux-x86_64-deb"] = { suffix: ".deb", label: "Linux DEB" };
+  }
+  return artifacts;
+}
+
+function verifyUpdaterArtifacts(artifactsDir, encodedPublicKey, tag = "") {
   if (!encodedPublicKey.trim()) {
     throw new Error("AI_USAGE_UPDATER_PUBLIC_KEY is required to verify updater signatures.");
   }
 
   const files = walkFiles(artifactsDir);
-  const artifacts = [
-    findOne(files, ".exe", "Windows NSIS installer"),
-    findOne(files, ".AppImage", "Linux AppImage"),
-  ];
+  const artifacts = Object.values(requiredArtifacts(tag)).map(({ suffix, label }) =>
+    findOne(files, suffix, label),
+  );
 
   for (const artifact of artifacts) {
     const signaturePath = `${artifact}.sig`;
@@ -157,7 +169,11 @@ function main() {
   const artifactsDir = path.resolve(
     argValue("--artifacts", path.join(__dirname, "..", "release-artifacts")),
   );
-  verifyUpdaterArtifacts(artifactsDir, process.env.AI_USAGE_UPDATER_PUBLIC_KEY || "");
+  verifyUpdaterArtifacts(
+    artifactsDir,
+    process.env.AI_USAGE_UPDATER_PUBLIC_KEY || "",
+    argValue("--tag"),
+  );
 }
 
 if (require.main === module) {
@@ -169,4 +185,10 @@ if (require.main === module) {
   }
 }
 
-module.exports = { parsePublicKey, parseSignature, verifyUpdaterArtifacts, verifyUpdaterSignature };
+module.exports = {
+  parsePublicKey,
+  parseSignature,
+  requiredArtifacts,
+  verifyUpdaterArtifacts,
+  verifyUpdaterSignature,
+};

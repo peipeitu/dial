@@ -1,6 +1,8 @@
 const fs = require("fs");
 const path = require("path");
 
+const { requiredArtifacts } = require("./verify-updater-signatures.js");
+
 const root = path.resolve(__dirname, "..");
 const packageJson = require(path.join(root, "package.json"));
 
@@ -31,10 +33,11 @@ function findOne(files, predicate, label) {
 
 function signatureFor(file) {
   const signaturePath = `${file}.sig`;
-  if (!fs.existsSync(signaturePath)) {
+  const signature = fs.existsSync(signaturePath) ? fs.readFileSync(signaturePath, "utf8").trim() : "";
+  if (!signature) {
     throw new Error(`Missing updater signature for ${file}.`);
   }
-  return fs.readFileSync(signaturePath, "utf8").trim();
+  return signature;
 }
 
 function releaseAssetName(file) {
@@ -53,31 +56,32 @@ const tag = argValue("--tag", process.env.GITHUB_REF_NAME || `v${packageJson.ver
 const version = tag.replace(/^v/, "") || packageJson.version;
 const files = walkFiles(artifactsDir);
 
-const windowsInstaller = findOne(
-  files,
-  (file) => file.endsWith(".exe"),
-  "Windows NSIS installer",
-);
-const linuxAppImage = findOne(
-  files,
-  (file) => file.endsWith(".AppImage"),
-  "Linux AppImage",
-);
+const platforms = {};
+for (const [platform, { suffix, label }] of Object.entries(requiredArtifacts(tag))) {
+  const file = findOne(files, (candidate) => candidate.endsWith(suffix), label);
+  platforms[platform] = { signature: signatureFor(file), url: assetUrl(repo, tag, file) };
+}
+if (platforms["linux-x86_64-deb"]) {
+  platforms["linux-x86_64-appimage"] = platforms["linux-x86_64"];
+}
 
-// Older clients re-stringify pub_date into a value WebView2 cannot parse and fail to open the update dialog.
+const section = fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8")
+  .split(/^## /m)
+  .find((heading) => heading.startsWith(`${version} - `));
+const body = section?.replace(/^[^\n]*\n/, "").trim();
+const releaseNotes = argValue("--release-notes");
+if (releaseNotes) {
+  if (!body) throw new Error(`Missing release notes for ${version}.`);
+  fs.writeFileSync(releaseNotes, `${body}\n`);
+}
+
+// The update dialog shows the short upgrade notice. Keep legacy bullet lists on GitHub.
+const notice = body?.split(/\r?\n\r?\n/)[0];
+// Older WebView2 clients cannot parse a re-stringified pub_date.
 const latest = {
   version,
-  notes: `Dial ${version}`,
-  platforms: {
-    "windows-x86_64": {
-      signature: signatureFor(windowsInstaller),
-      url: assetUrl(repo, tag, windowsInstaller),
-    },
-    "linux-x86_64": {
-      signature: signatureFor(linuxAppImage),
-      url: assetUrl(repo, tag, linuxAppImage),
-    },
-  },
+  notes: notice && !notice.startsWith("- ") ? notice : `Dial ${version}`,
+  platforms,
 };
 
 fs.mkdirSync(path.dirname(outputPath), { recursive: true });

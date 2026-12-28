@@ -1,9 +1,4 @@
-const { verifyUpdaterSignature } = require("./verify-updater-signatures.js");
-
-const REQUIRED_PLATFORMS = {
-  "windows-x86_64": ".exe",
-  "linux-x86_64": ".AppImage",
-};
+const { requiredArtifacts, verifyUpdaterSignature } = require("./verify-updater-signatures.js");
 
 function argValue(name, fallback = "") {
   const prefix = `${name}=`;
@@ -60,7 +55,8 @@ function validateManifest(manifest, repo, tag) {
     );
   }
 
-  for (const [platform, suffix] of Object.entries(REQUIRED_PLATFORMS)) {
+  const artifacts = requiredArtifacts(tag);
+  for (const [platform, { suffix }] of Object.entries(artifacts)) {
     const entry = manifest.platforms?.[platform];
     if (!entry || typeof entry !== "object") {
       throw new Error(`Updater manifest is missing ${platform}.`);
@@ -78,6 +74,14 @@ function validateManifest(manifest, repo, tag) {
     }
     if (/\s/.test(assetName)) {
       throw new Error(`Updater URL for ${platform} contains whitespace that GitHub normalizes.`);
+    }
+  }
+
+  if (artifacts["linux-x86_64-deb"]) {
+    const fallback = manifest.platforms["linux-x86_64"];
+    const alias = manifest.platforms["linux-x86_64-appimage"];
+    if (!alias || alias.url !== fallback.url || alias.signature !== fallback.signature) {
+      throw new Error("Updater manifest linux-x86_64-appimage must match linux-x86_64.");
     }
   }
 
@@ -124,7 +128,7 @@ async function retryOperation(label, attempts, delayMs, operation) {
 }
 
 function assertLatestManifest(tagManifest, latestManifest) {
-  for (const platform of Object.keys(REQUIRED_PLATFORMS)) {
+  for (const platform of Object.keys(requiredArtifacts(tagManifest.version))) {
     const tagEntry = tagManifest.platforms[platform];
     const latestEntry = latestManifest.platforms[platform];
     if (
@@ -155,7 +159,7 @@ async function verifyUpdaterReleaseOnce({ repo, tag, encodedPublicKey, timeoutMs
   const latestManifest = validateManifest(await latestManifestResponse.json(), repo, tag);
   assertLatestManifest(tagManifest, latestManifest);
 
-  for (const platform of Object.keys(REQUIRED_PLATFORMS)) {
+  for (const platform of Object.keys(requiredArtifacts(tag))) {
     const entry = tagManifest.platforms[platform];
     const signatureResponse = await fetchChecked(
       `${entry.url}.sig`,
@@ -212,7 +216,7 @@ async function verifyUpdaterRelease({
     () => verifyUpdaterReleaseOnce({ repo, tag, encodedPublicKey, timeoutMs, fetchImpl }),
   );
 
-  for (const platform of Object.keys(REQUIRED_PLATFORMS)) {
+  for (const platform of Object.keys(requiredArtifacts(tag))) {
     log(`${platform}: asset and signature verified`);
   }
 
