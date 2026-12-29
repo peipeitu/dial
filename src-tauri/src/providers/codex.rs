@@ -19,9 +19,11 @@ use std::env;
 #[cfg(test)]
 use std::fs;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+const ROLLOUT_PARSER: &str = "codex-rollout-v4";
 
 fn source_label(value: Option<&str>) -> String {
     let Some(value) = value else {
@@ -229,9 +231,20 @@ pub(crate) fn read_codex_usage_events(
     thread: &Thread,
 ) -> Result<Vec<UsageEvent>, String> {
     let file = File::open(path).map_err(|error| error.to_string())?;
+    // Archived logs can contain multiple concatenated Zstandard frames.
+    // Decode as one stream so cumulative token deltas span frame boundaries.
+    let reader: Box<dyn Read> = if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zst"))
+    {
+        Box::new(zstd::Decoder::new(file).map_err(|error| error.to_string())?)
+    } else {
+        Box::new(file)
+    };
     let mut events = Vec::new();
     let mut previous_total_usage: Option<u64> = None;
-    for line in BufReader::new(file).lines() {
+    for line in BufReader::new(reader).lines() {
         let line = line.map_err(|error| error.to_string())?;
         if !line.contains("\"token_count\"") {
             continue;
@@ -620,7 +633,7 @@ fn read_codex_local_threads(
     let mut threads = read_codex_threads(state_db)?;
     let request = scan_request(
         "codex",
-        "codex-rollout-v3",
+        ROLLOUT_PARSER,
         &[home.to_path_buf()],
         Vec::new(),
         force,
@@ -650,7 +663,20 @@ fn scan_codex_rollouts(
             (path, indices)
         })
         .collect();
-    request.files = rollout_threads.keys().cloned().collect();
+    // Codex can retain an index row after removing its log. Exclude only
+    // absent leaf files, never inaccessible directories or broken symlinks.
+    // A file lost after enumeration still fails the normal stability checks.
+    request.files = rollout_threads
+        .keys()
+        .filter(|path| {
+            !(path
+                .symlink_metadata()
+                .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                && path.parent().is_some_and(Path::is_dir))
+        })
+        .cloned()
+        .collect();
+    let missing_files = rollout_threads.len() - request.files.len();
     let outcome = scan_cache.scan(request, |path| {
         let first = rollout_threads
             .get(path)
@@ -659,7 +685,10 @@ fn scan_codex_rollouts(
         read_codex_usage_events(path, &threads[*first])
     });
     bind_codex_usage_events(outcome.files, &rollout_threads, threads);
-    outcome.diagnostics
+    ScanDiagnostics {
+        missing_files,
+        ..outcome.diagnostics
+    }
 }
 
 #[cfg(test)]

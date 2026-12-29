@@ -25,6 +25,7 @@ pub(crate) struct ScanDiagnostics {
     pub parsed_files: usize,
     pub deleted_files: usize,
     pub failed_files: usize,
+    pub missing_files: usize,
     pub cache_hit_rate: f64,
     pub cache_status: String,
     pub forced: bool,
@@ -45,7 +46,7 @@ impl ScanDiagnostics {
 
     pub(crate) fn record(&self) {
         eprintln!(
-            "[scan] provider={} elapsed_ms={} total_files={} cache_hits={} parsed_files={} deleted_files={} failed_files={} hit_rate={:.1}% cache_status={} forced={} cache_write_succeeded={} cache_write_skipped={}",
+            "[scan] provider={} elapsed_ms={} total_files={} cache_hits={} parsed_files={} deleted_files={} failed_files={} missing_files={} hit_rate={:.1}% cache_status={} forced={} cache_write_succeeded={} cache_write_skipped={}",
             self.provider,
             self.elapsed_ms,
             self.total_files,
@@ -53,6 +54,7 @@ impl ScanDiagnostics {
             self.parsed_files,
             self.deleted_files,
             self.failed_files,
+            self.missing_files,
             self.cache_hit_rate,
             self.cache_status,
             self.forced,

@@ -471,6 +471,26 @@ test("scan diagnostics render the active provider cache result", () => {
   assert.equal(elements.get("rebuildCacheStatus").textContent, "缓存运行正常");
 });
 
+test("missing Codex logs are separate from failed reads and cache writes", () => {
+  const { context, elements } = loadRenderer();
+  vm.runInContext(`
+    dashboard.settings.language = "zh";
+    dashboard.settings.activeProvider = "codex";
+    dashboard.diagnostics = [{ provider: "codex", missingFiles: 12, failedFiles: 0,
+      cacheWriteSucceeded: true, cacheWriteSkipped: false }];
+    renderScanDiagnostics();
+  `, context);
+  assert.match(elements.get("scanDiagnosticsMeta").textContent, /缺失日志 12/);
+  assert.equal(elements.get("rebuildCacheStatus").textContent, "缓存运行正常");
+  vm.runInContext(`
+    dashboard.settings.language = "en";
+    Object.assign(dashboard.diagnostics[0], { failedFiles: 1, cacheWriteSkipped: true });
+    renderScanDiagnostics();
+  `, context);
+  assert.match(elements.get("scanDiagnosticsMeta").textContent, /12 missing logs/);
+  assert.match(elements.get("rebuildCacheStatus").textContent, /cache write was skipped/);
+});
+
 test("cache rebuild does not report success when failed files skip the cache write", () => {
   const { context, elements } = loadRenderer();
 

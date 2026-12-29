@@ -1,5 +1,116 @@
 use super::*;
 
+fn rollout_thread(id: &str, file: &Path) -> Thread {
+    Thread {
+        id: id.into(),
+        title: id.into(),
+        source: "Codex".into(),
+        model: format!("model-{id}"),
+        cwd: String::new(),
+        archived: false,
+        tokens_used: 0,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        rollout_path: file.to_string_lossy().into_owned(),
+        usage_events: vec![],
+    }
+}
+
+#[test]
+fn codex_zstd_rollouts_match_plain_events_and_reject_truncated_frames() {
+    let plain = crate::tests::temp_jsonl_path("rollout.jsonl");
+    let dir = plain.parent().unwrap();
+    let compressed = dir.join("rollout.jsonl.zst");
+    let row = |n| {
+        format!(
+            "{}\n",
+            json!({
+                "timestamp":"2026-06-30T10:00:00Z","type":"event_msg",
+                "payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":n}}}
+            })
+        )
+    };
+    let rows = [row(42), row(60)];
+    fs::write(&plain, rows.concat()).unwrap();
+    let mut frames = Vec::new();
+    for line in rows {
+        frames.extend(zstd::encode_all(line.as_bytes(), 1).unwrap());
+    }
+    fs::write(&compressed, &frames).unwrap();
+    let tokens = |path: &Path| {
+        read_codex_usage_events(path, &rollout_thread("a", path)).map(|events| {
+            events
+                .into_iter()
+                .map(|e| e.total_tokens)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(tokens(&plain).unwrap(), [42, 18]);
+    assert_eq!(tokens(&compressed).unwrap(), tokens(&plain).unwrap());
+    fs::write(&compressed, &frames[..frames.len() - 1]).unwrap();
+    assert!(tokens(&compressed).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stale_codex_rollouts_allow_cache_hits_but_read_errors_still_block_writes() {
+    let file = crate::tests::temp_jsonl_path("available.jsonl");
+    let dir = file.parent().unwrap();
+    let missing = dir.join("removed.jsonl");
+    fs::write(&file, "{}").unwrap();
+    let cache = ScanCacheStore::default();
+    let scan = |force| {
+        let mut request = scan_request("codex", ROLLOUT_PARSER, &[dir.to_owned()], vec![], force);
+        request.cache_path = dir.join("cache.json");
+        let mut threads = [
+            rollout_thread("a", &file),
+            rollout_thread("b", &missing),
+            rollout_thread("c", &missing),
+        ];
+        scan_codex_rollouts(&mut threads, &cache, request)
+    };
+    for force in [false, true] {
+        let cold = scan(force);
+        assert_eq!(cold.failed_files, 0);
+        assert_eq!(cold.missing_files, 1);
+        assert_eq!(cold.total_files, 1);
+        assert!(cold.cache_write_succeeded && !cold.cache_write_skipped);
+        assert_eq!(scan(false).cache_hits, 1);
+    }
+    fs::write(&missing, [0xff]).unwrap();
+    let broken = scan(false);
+    assert_eq!((broken.failed_files, broken.missing_files), (1, 0));
+    assert!(broken.cache_write_skipped);
+    fs::write(&missing, "{}").unwrap();
+    let restored = scan(false);
+    assert_eq!((restored.total_files, restored.missing_files), (2, 0));
+    assert_eq!(scan(false).cache_hits, 2);
+    fs::remove_file(&missing).unwrap();
+    let removed = scan(false);
+    assert_eq!((removed.missing_files, removed.deleted_files), (1, 1));
+    assert_eq!(scan(false).cache_hits, 1);
+    // A broken link and an unavailable parent are not confirmed stale rows.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("gone"), &missing).unwrap();
+        assert_eq!(scan(false).failed_files, 1);
+        fs::remove_file(&missing).unwrap();
+    }
+    let mut request = scan_request("codex", ROLLOUT_PARSER, &[dir.to_owned()], vec![], false);
+    request.cache_path = dir.join("cache.json");
+    let mut threads = [rollout_thread(
+        "missing-parent",
+        &dir.join("gone/log.jsonl"),
+    )];
+    let unavailable = scan_codex_rollouts(&mut threads, &cache, request);
+    assert_eq!(
+        (unavailable.failed_files, unavailable.missing_files),
+        (1, 0)
+    );
+    assert!(unavailable.cache_write_skipped);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn codex_rollout_aliases_rebind_on_cold_and_hot_scans_without_merging_copies() {
     let path = crate::tests::temp_jsonl_path("rollout.jsonl");
@@ -14,37 +125,19 @@ fn codex_rollout_aliases_rebind_on_cold_and_hot_scans_without_merging_copies() {
     fs::write(&path, row.to_string()).unwrap();
     fs::copy(&path, &copy).unwrap();
     let cache = ScanCacheStore::default();
-    let thread = |id: &str, file: &Path| Thread {
-        id: id.into(),
-        title: id.into(),
-        source: "Codex".into(),
-        model: format!("model-{id}"),
-        cwd: String::new(),
-        archived: false,
-        tokens_used: 0,
-        created_at_ms: 0,
-        updated_at_ms: 0,
-        rollout_path: file.to_string_lossy().into_owned(),
-        usage_events: vec![],
-    };
     for hot in [false, true] {
         let mut threads = vec![
-            thread("one", &path),
-            thread("two", &alias),
-            thread("three", &copy),
+            rollout_thread("one", &path),
+            rollout_thread("two", &alias),
+            rollout_thread("three", &copy),
         ];
         if hot {
             threads.swap(0, 1);
             threads[1].id = "new-owner".into();
             threads[1].model = "new-model".into();
         }
-        let mut request = scan_request(
-            "codex",
-            "codex-rollout-v3",
-            &[dir.to_path_buf()],
-            vec![],
-            false,
-        );
+        let mut request =
+            scan_request("codex", ROLLOUT_PARSER, &[dir.to_path_buf()], vec![], false);
         request.cache_path = dir.join("cache.json");
         let diagnostics = scan_codex_rollouts(&mut threads, &cache, request);
         assert_eq!(diagnostics.total_files, 2);

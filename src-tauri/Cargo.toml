@@ -26,6 +26,7 @@ tauri = { version = "~2.11", features = ["tray-icon"] }
 time = "=0.3.53"
 tokio = { version = "1", features = ["sync", "time"] }
 walkdir = "2"
+zstd = { version = "0.13", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

@@ -718,6 +718,11 @@ function renderScanDiagnostics() {
       deleted: formatNumber(diagnostics.deletedFiles),
       failed: formatNumber(diagnostics.failedFiles)
     });
+    if (diagnostics.missingFiles > 0) {
+      elements.scanDiagnosticsMeta.textContent += " · " + t("scanMissingLogs", {
+        count: formatNumber(diagnostics.missingFiles)
+      });
+    }
   } else {
     elements.scanDiagnosticsSummary.textContent = t("noScanDiagnostics");
     elements.scanDiagnosticsMeta.textContent = "-";
